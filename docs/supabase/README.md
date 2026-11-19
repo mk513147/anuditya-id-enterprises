@@ -1,7 +1,10 @@
 # Supabase integration
 
-**Status:** migrations 1-12 were reviewed for the hosted development project; migration 13 (Phase 3) is **new and has not
-been applied anywhere**. The app now has Supabase repository adapters for every module (Phase 3, see
+**Status (read-only check, 2026-10-30):** `npx supabase migration list --linked` shows migrations **1-16 recorded as
+applied** in the linked project's history; migrations **17-21 (`20261016090001` … `20261020090001`) are local only and
+not applied**. A recorded
+version is not proof that the hosted schema matches the files: run the read-only preflight
+(`supabase/provisioning/01_preflight_read_only.sql`) and `supabase/verification/verify-public-api.mjs` to confirm. The app now has Supabase repository adapters for every module (Phase 3, see
 [phase3-integration.md](phase3-integration.md)); which data source runs is chosen at start-up (`src/services/runtime.ts`).
 
 Contents: this file (plan, migrations, mapping) · [phase3-integration.md](phase3-integration.md) (runtime modes, deployment) · [security.md](security.md) · [testing.md](testing.md) ·
@@ -13,9 +16,9 @@ Authentication and the administrator account: [authentication.md](authentication
 
 | Phase | Scope | State |
 | --- | --- | --- |
-| **A (this change)** | SQL migrations, RLS, public functions, private buckets, DB tests, docs. | Drafted, tested locally in an emulator (see testing.md). Not applied. |
+| **A (this change)** | SQL migrations, RLS, public functions, private buckets, DB tests, docs. | Tested locally in an emulator (see testing.md); recorded as applied in the linked project. |
 | B | Real login and route guard for the single administrator. | Done (see authentication.md) |
-| 3 | `supabase` repository adapters for every module, insert-only public uploads, admin summary RPC, tracking-code UX, student review, CSV export. | Implemented and tested locally; migration 13 not applied. |
+| 3 | `supabase` repository adapters for every module, insert-only public uploads, admin summary RPC, tracking-code UX, student review, CSV export. | Implemented and tested locally; migration 13 recorded as applied in the linked project. |
 | C | Data/seed strategy for real data, bot protection / rate limiting, end-to-end tests against a hosted project, production rollout. | Not started |
 
 ## Migrations (apply in this order; each depends on the ones before)
@@ -36,7 +39,12 @@ Authentication and the administrator account: [authentication.md](authentication
 | 12 | `20261011160001_restrict_private_schema_usage.sql` | Forward-only hardening: `anon`/`authenticated` lose USAGE on `private` (they keep EXECUTE on `private.is_admin()` for RLS). |
 | 15 | `20261014090001_school_images.sql` | Private `school-images` bucket (JPEG/PNG/WebP, 5 MB), `school_images` table (one primary image per school, checksum de-duplication), administrator-only upload/read and orphan-only delete policies, `admin_register_school_image`, `admin_set_primary_school_image`. See [exports-and-school-images.md](exports-and-school-images.md). |
 | 14 | `20261013090001_school_file_submissions.sql` | School data file submissions: submission details and review state on `uploaded_files`, `uploaded_file_reviews` history, `submit_school_file` (public, always pending; replaces `submit_file_upload` for client roles), `admin_review_file`, file review counts and an orphaned-upload count in `admin_summary`. See [school-file-submissions.md](school-file-submissions.md). |
-| 16 | `20261015090001_public_school_image_submissions.sql` | Public school-image submissions: review state, source and submitter details on `school_images`; an insert-only policy for content-named objects under `submissions/<school>/<sha256>.<ext>` in `school-images`; `school_image_already_present` and `submit_school_image` (public, always pending, never primary); `admin_review_school_image`; `admin_set_primary_school_image` now requires an approved image. See [exports-and-school-images.md](exports-and-school-images.md). Not applied. |
+| 16 | `20261015090001_public_school_image_submissions.sql` | Public school-image submissions: review state, source and submitter details on `school_images`; an insert-only policy for content-named objects under `submissions/<school>/<sha256>.<ext>` in `school-images`; `school_image_already_present` and `submit_school_image` (public, always pending, never primary); `admin_review_school_image`; `admin_set_primary_school_image` now requires an approved image. See [exports-and-school-images.md](exports-and-school-images.md). Recorded as applied (linked project). |
+| 17 | `20261016090001_reference_number_width.sql` | Fix: `private.format_reference` no longer truncates numbers wider than their padding (`lpad` truncates), which made student #100000+ / file #100000+ / order #10000+ collide permanently. Same signature, grants kept. Not applied. |
+| 18 | `20261017090001_idempotent_public_submissions.sql` | A retried public submission returns its original result: student (same photo object + same details), school file (same object + same details), feedback (new optional `p_request_id`, unique). A different submission presenting a used object is still refused. Not applied. |
+| 19 | `20261018090001_rpc_hardening.sql` | Oversized input refused early by `track_order`, `resolve_school`, `school_image_already_present`; image functions lock the school `FOR NO KEY UPDATE`; set-primary locks, then re-reads the image; row locks in `admin_set_order_status` / `admin_review_student`; new orders cannot be expected before their order date (`NOT VALID`). Not applied. |
+| 20 | `20261019090001_school_slug_history.sql` | `school_slug_history` (admin-read only): a school's old link names are reserved for it; `resolve_school` follows an old name to its own school. Not applied. |
+| 21 | `20261020090001_orphan_upload_counts.sql` | `admin_summary().storage` counts unregistered uploads in all three buckets (`byBucket`), counting only. Not applied. |
 | 13 | `20261012090001_phase3_public_uploads_and_admin_summary.sql` | Insert-only upload policies (fixed folder, random name, allowed extension) for the two private buckets; `submit_student` validates the uploaded photo; `submit_file_upload`; `admin_summary()` (counts only, admin only). |
 
 `supabase/seed.sql` is a **local-only** development seed (12 services and 5 fictional demo schools; no students,

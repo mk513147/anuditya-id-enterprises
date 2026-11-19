@@ -174,7 +174,7 @@ describe('public submission (regression)', () => {
   it('a new submission appears in the admin queue first, and publishes only after approval', async () => {
     const { id } = await repo.submit(input())
     expect(ids(await repo.list(ALL))[0]).toBe(id)
-    expect((await repo.list({ ...ALL, status: 'pending' })).counts.pending).toBe(2)
+    expect((await repo.list({ ...ALL, status: 'pending' })).counts!.pending).toBe(2)
     await repo.setStatus(id, 'approved')
     expect(await publicIds()).toContain(id)
   })
@@ -185,5 +185,21 @@ describe('public submission (regression)', () => {
     await expect(repo.submit(input({ name: 'fail' }))).rejects.toThrow()
     await expect(repo.submit(input({ rating: 9 }))).rejects.toThrow()
     await expect(repo.submit(input({ message: '   ' }))).rejects.toThrow()
+  })
+})
+
+describe('feedback retries (F-24)', () => {
+  it('the same attempt id returns the original row; a new id or none stores a new one', async () => {
+    const before = db.feedback.length
+    const id = crypto.randomUUID()
+    const first = await repo.submit({ name: 'Asha', rating: 5, message: 'Very good work', requestId: id })
+    expect(await repo.submit({ name: 'Asha', rating: 5, message: 'Very good work', requestId: id })).toEqual(first)
+    await repo.submit({ name: 'Asha', rating: 5, message: 'Very good work', requestId: crypto.randomUUID() })
+    await repo.submit({ name: 'Asha', rating: 5, message: 'Very good work' })
+    expect(db.feedback.length).toBe(before + 3)
+  })
+
+  it('invalid feedback is an invalid_input error (same as the live repository)', async () => {
+    expect(isRepositoryError(await repo.submit({ name: ' ', rating: 5, message: 'x' }).then(() => null, (e: unknown) => e), 'invalid_input')).toBe(true)
   })
 })

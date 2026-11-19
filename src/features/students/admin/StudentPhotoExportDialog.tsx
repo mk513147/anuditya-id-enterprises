@@ -51,8 +51,11 @@ export function StudentPhotoExportDialog({ open, onOpenChange, params, matching 
       if (truncated || rows.length > PHOTO_EXPORT_MAX_STUDENTS) throw new PhotoExportTooLarge(`An export with photos is limited to ${PHOTO_EXPORT_MAX_STUDENTS} students. Narrow the filters and export in parts.`)
       const { blob, rows: out } = await buildStudentPhotoExport(rows, (ids, o) => studentRepository.downloadPhotos(ids, o), {
         signal: ctrl.signal,
-        onProgress: (progress) => setPhase({ kind: 'working', progress }),
+        onProgress: (progress) => {
+          if (!ctrl.signal.aborted) setPhase({ kind: 'working', progress })
+        },
       })
+      if (ctrl.signal.aborted) return // closed while the archive was finishing: no download
       downloadBlob(photoExportFilename(), blob)
       setPhase({
         kind: 'done',

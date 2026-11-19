@@ -22,7 +22,10 @@ const clean = (input: SchoolInput) => ({
  * A unique violation on schools is either the code or the slug. Which one is decided by asking the database (the error
  * text is never parsed or shown), and for a slug the next free one is suggested, as the mock does.
  */
-async function duplicateError(c: Client, data: ReturnType<typeof clean>, exceptId?: string): Promise<RepositoryError> {
+async function duplicateError(c: Client, data: ReturnType<typeof clean>, exceptId?: string, error?: unknown): Promise<RepositoryError> {
+  if ((error as { message?: string } | null)?.message === 'slug_reserved') {
+    return new RepositoryError('duplicate_slug', `The link name "${data.slug}" was used by another school before. Links to it may already be shared with parents, so it cannot be reused.`)
+  }
   const others = unwrap(await guarded(() => Promise.resolve(c.from('schools').select('id, slug, code')))) as { id: string; slug: string; code: string }[]
   const rest = others.filter((s) => s.id !== exceptId)
   if (rest.some((s) => s.code.toLowerCase() === data.code.toLowerCase())) {
@@ -96,11 +99,11 @@ const alreadyExists = (e: unknown) => {
  */
 async function storeImage(
   c: Client,
-  file: File,
   check: Extract<ImageCheck, { ok: true }>,
   { path, register, contentNamed }: { path: string; register: () => Promise<{ data: unknown; error: unknown }>; contentNamed: boolean },
 ): Promise<unknown> {
-  const up = await guarded(() => c.storage.from(IMAGE_BUCKET).upload(path, file, { contentType: check.type.mime, upsert: false, cacheControl: '3600' }))
+  // The cleaned copy (metadata removed) is stored, never the original bytes.
+  const up = await guarded(() => c.storage.from(IMAGE_BUCKET).upload(path, check.data, { contentType: check.type.mime, upsert: false, cacheControl: '3600' }))
   if (up.error && !(contentNamed && alreadyExists(up.error))) throw toRepositoryError(up.error)
   const reg = await guarded(register)
   if (reg.error) {
@@ -165,7 +168,7 @@ export function createSupabaseSchoolRepository(client: Client | null): SchoolRep
       const c = requireClient(client)
       const data = clean(input)
       const res = await guarded(() => Promise.resolve(c.from('schools').insert(data).select(SCHOOL_COLUMNS).single()))
-      if ((res.error as { code?: string } | null)?.code === '23505') throw await duplicateError(c, data)
+      if ((res.error as { code?: string } | null)?.code === '23505') throw await duplicateError(c, data, undefined, res.error)
       return toSchool(unwrap(res) as SchoolRow)
     },
 
@@ -174,7 +177,7 @@ export function createSupabaseSchoolRepository(client: Client | null): SchoolRep
       const schoolId = requireId(id, 'school')
       const data = clean(input)
       const res = await guarded(() => Promise.resolve(c.from('schools').update(data).eq('id', schoolId).select(SCHOOL_COLUMNS).maybeSingle()))
-      if ((res.error as { code?: string } | null)?.code === '23505') throw await duplicateError(c, data, schoolId)
+      if ((res.error as { code?: string } | null)?.code === '23505') throw await duplicateError(c, data, schoolId, res.error)
       const row = unwrap(res) as SchoolRow | null
       if (!row) throw new RepositoryError('not_found', 'School not found.')
       return toSchool(row)
@@ -205,7 +208,7 @@ export function createSupabaseSchoolRepository(client: Client | null): SchoolRep
       // A random object name inside the school's folder. The database re-checks the administrator, the school, the stored
       // type and size, and the shared duplicate rule (one record per school and checksum, whoever added it).
       const path = `schools/${id}/${crypto.randomUUID()}.${check.type.ext}`
-      const data = await storeImage(c, file, check, {
+      const data = await storeImage(c, check, {
         path,
         contentNamed: false,
         register: () => Promise.resolve(c.rpc('admin_register_school_image', { p_school_id: id, p_storage_path: path, p_original_name: file.name, p_sha256: check.sha256, p_alt_text: altText?.trim() || null })),
@@ -229,7 +232,7 @@ export function createSupabaseSchoolRepository(client: Client | null): SchoolRep
       const present = unwrap(await guarded(() => Promise.resolve(c.rpc('school_image_already_present', { p_school_id: schoolId, p_sha256: check.sha256 })))) as boolean
       if (present) return 'already_present'
       const path = `submissions/${schoolId}/${check.sha256}.${check.type.ext}`
-      const data = await storeImage(c, file, check, {
+      const data = await storeImage(c, check, {
         path,
         contentNamed: true,
         register: () =>

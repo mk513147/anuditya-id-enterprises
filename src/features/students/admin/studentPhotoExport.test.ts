@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs'
 import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
+import { jpegFile, pngFile } from '@/test/imageFixtures'
 import { forEachLimit } from '@/lib/concurrency'
 import type { AdminStudent, StudentPhotoResult } from '@/services/types'
 import type { ID } from '@/types'
@@ -8,8 +9,8 @@ import {
   buildStudentPhotoExport, PHOTO_EXPORT_MAX_STUDENTS, photoExportFilename, PhotoExportTooLarge, photoFileName, readme,
 } from './studentPhotoExport'
 
-const JPEG = (tag: number) => new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, tag, tag, tag, 0xd9])], { type: 'image/jpeg' })
-const PNG = (tag: number) => new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, tag])], { type: 'image/png' })
+const JPEG = (tag: number) => new Blob([jpegFile([tag, tag, tag]) as BlobPart], { type: 'image/jpeg' })
+const PNG = (tag: number) => new Blob([pngFile([tag]) as BlobPart], { type: 'image/png' })
 const SVG = new Blob(['<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'], { type: 'image/jpeg' })
 
 const student = (n: number, over: Partial<AdminStudent> = {}): AdminStudent => ({
@@ -62,8 +63,8 @@ describe('students with photos: archive', () => {
     expect(rows.map((r) => r['Photo file'])).toEqual(['student_photos/ANU-2026-00001_00000001.jpg', 'student_photos/ANU-2026-00002_00000002.png', null, null, null])
     const b1 = await zip.file('student_photos/ANU-2026-00001_00000001.jpg')!.async('uint8array')
     const b2 = await zip.file('student_photos/ANU-2026-00002_00000002.png')!.async('uint8array')
-    expect(b1[4]).toBe(1) // student 1's bytes in student 1's file
-    expect(b2[8]).toBe(2)
+    expect(b1).toEqual(jpegFile([1, 1, 1])) // student 1's bytes in student 1's file
+    expect(b2).toEqual(pngFile([2]))
   })
 
   it('ignores photos for students that were not requested, and a second answer for the same student', async () => {
@@ -74,7 +75,7 @@ describe('students with photos: archive', () => {
     }))
     const { zip } = await unpack(blob)
     expect(Object.keys(zip.files).filter((f) => f.startsWith('student_photos/') && !f.endsWith('/'))).toEqual(['student_photos/ANU-2026-00001_00000001.jpg'])
-    expect((await zip.file('student_photos/ANU-2026-00001_00000001.jpg')!.async('uint8array'))[4]).toBe(7) // the first answer for s1 won
+    expect(await zip.file('student_photos/ANU-2026-00001_00000001.jpg')!.async('uint8array')).toEqual(jpegFile([7, 7, 7])) // the first answer for s1 won
   })
 
   it('the workbook has the student columns plus Photo file and Photo status, and no links, paths or ids', async () => {
@@ -129,6 +130,36 @@ describe('students with photos: safety limits', () => {
     const ctrl = new AbortController()
     ctrl.abort()
     await expect(buildStudentPhotoExport([student(1)], fakeDownload({}), { signal: ctrl.signal })).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('cancelling while the archive is written hands back no file (regression)', async () => {
+    const s = student(1)
+    const ctrl = new AbortController()
+    const stages: string[] = []
+    const run = buildStudentPhotoExport([s], fakeDownload({ [s.id]: { status: 'ok', blob: JPEG(1) } }), {
+      signal: ctrl.signal,
+      onProgress: (p) => {
+        stages.push(p.stage)
+        if (p.stage === 'archive') ctrl.abort() // the administrator closes the dialog during "Building the archive"
+      },
+    })
+    await expect(run).rejects.toMatchObject({ name: 'AbortError' })
+    expect(stages.filter((x) => x === 'archive')).toHaveLength(1) // no progress reported after the abort
+  })
+
+  it('photos stored before metadata removal are exported without their location data; an unreadable one is failed (F-07)', async () => {
+    const gps = [...'Exif  II*      GPSLatitude 28.61N'].map((c) => c.charCodeAt(0))
+    const app1 = [0xff, 0xe1, 0, gps.length + 2, ...gps]
+    const s = student(1), t = student(2)
+    const { blob, rows } = await buildStudentPhotoExport([s, t], fakeDownload({
+      [s.id]: { status: 'ok', blob: new Blob([jpegFile([5, 5], [app1]) as BlobPart]) },
+      [t.id]: { status: 'ok', blob: new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 4, 1, 2])]) }, // valid signature, broken structure
+    }))
+    const { zip } = await unpack(blob)
+    const out = await zip.file('student_photos/ANU-2026-00001_00000001.jpg')!.async('uint8array')
+    expect(Buffer.from(out).includes(Buffer.from('GPSLatitude'))).toBe(false)
+    expect(out).toEqual(jpegFile([5, 5]))
+    expect(rows.map((r) => r.photoStatus)).toEqual(['included', 'failed'])
   })
 
   it('names the archive by type and date', () => {

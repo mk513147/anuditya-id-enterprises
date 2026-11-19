@@ -7,6 +7,7 @@ import { DataTable, type Column } from '@/components/admin/DataTable'
 import { ActiveBadge, ApprovalBadge, OrderStatusBadge, StatusBadge } from '@/components/admin/StatusBadge'
 import { ErrorState, SkeletonBlock } from '@/components/shared/QueryState'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/admin/ConfirmDialog'
 import { StudentArchiveDialog } from '@/features/students/admin/StudentArchiveDialog'
 import { StudentEditDialog } from '@/features/students/admin/StudentEditDialog'
 import { useRestoreStudent, useReviewStudent, useStudentDetail } from '@/features/students/hooks'
@@ -49,12 +50,15 @@ export function AdminStudentDetailPage() {
   const [editOpen, setEditOpen] = useState(false)
   const [archiveOpen, setArchiveOpen] = useState(false)
   const review = useReviewStudent()
+  const [confirmReject, setConfirmReject] = useState(false)
   const decide = async (decision: StudentApprovalStatus) => {
     try {
       await review.mutateAsync({ id: studentId, decision })
       toast.success(decision === 'approved' ? 'Submission approved' : decision === 'rejected' ? 'Submission rejected' : 'Sent back to the review queue')
     } catch (e) {
       toast.error(describeError(e, 'Could not save the review decision. Please try again.'))
+    } finally {
+      setConfirmReject(false)
     }
   }
   usePageTitle(data ? `${data.student.name} – Admin` : 'Student – Admin')
@@ -127,7 +131,7 @@ export function AdminStudentDetailPage() {
                 </Button>
               )}
               {s.approvalStatus !== 'rejected' && (
-                <Button variant="outline" className="h-11" disabled={review.isPending} onClick={() => void decide('rejected')}>
+                <Button variant="outline" className="h-11" disabled={review.isPending} onClick={() => setConfirmReject(true)}>
                   <X className="text-destructive" aria-hidden /> Reject
                 </Button>
               )}
@@ -237,6 +241,16 @@ export function AdminStudentDetailPage() {
 
       <StudentEditDialog student={editOpen ? s : null} onClose={() => setEditOpen(false)} />
       <StudentArchiveDialog student={archiveOpen ? s : null} onClose={() => setArchiveOpen(false)} />
+      <ConfirmDialog
+        open={confirmReject}
+        onOpenChange={setConfirmReject}
+        title="Reject this submission?"
+        description={<>The submission from <strong>{s.name}</strong> ({s.referenceNo}) will be marked as rejected. It is kept, and you can send it back to pending later.</>}
+        confirmLabel="Reject submission"
+        destructive
+        loading={review.isPending}
+        onConfirm={() => void decide('rejected')}
+      />
     </>
   )
 }

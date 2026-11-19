@@ -14,6 +14,8 @@ interface ImportMetaEnv {
    * Supabase and development uses Supabase only if it is configured. See src/services/runtime.ts.
    */
   readonly VITE_DATA_SOURCE?: string
+  /** Production builds use demo data only when this is exactly "true" (in addition to VITE_DATA_SOURCE=mock). */
+  readonly VITE_ALLOW_DEMO_IN_PRODUCTION?: string
 }
 
 interface ImportMeta {

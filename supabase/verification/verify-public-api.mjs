@@ -56,14 +56,17 @@ const baseUrl = checked.origin
 const apiKey = cfg.key
 
 // ---------------------------------------------------------------------------------------------------- safe HTTP
-const READ_TABLES = ['students', 'orders', 'profiles', 'uploaded_files', 'uploaded_file_reviews', 'schools', 'order_status_history', 'services', 'advertisements', 'feedback']
+const READ_TABLES = ['students', 'orders', 'profiles', 'uploaded_files', 'uploaded_file_reviews', 'schools', 'order_status_history', 'services', 'advertisements', 'feedback', 'school_images']
 // Every POST must target one of these read-only RPCs. No submit_* or other writing function can be called by accident.
 const RPC_ALLOW = new Set([
   'list_enabled_services', 'list_active_schools', 'list_published_advertisements', 'list_approved_feedback', 'resolve_school',
   'admin_create_order', 'admin_review_student', 'admin_rotate_tracking_code', 'admin_set_order_status', 'admin_summary', 'admin_review_file',
   'track_order', 'is_admin',
+  // School images: the admin functions are only ever called to show they are REFUSED (dummy ids that match nothing);
+  // school_image_already_present is a read-only lookup. submit_school_image is deliberately NOT allowed (it writes).
+  'admin_register_school_image', 'admin_set_primary_school_image', 'admin_review_school_image', 'school_image_already_present',
 ])
-const STORAGE_LIST_ALLOW = new Set(['student-photos', 'school-uploads'])
+const STORAGE_LIST_ALLOW = new Set(['student-photos', 'school-uploads', 'school-images'])
 const NIL_UUID = '00000000-0000-0000-0000-000000000000'
 
 /** Removes the key and the project URL from any text before it is printed. */
@@ -211,6 +214,17 @@ console.log('\n2) Public RPCs must be callable and return only their public colu
   else report('UNEXPECTED', name, r, 'not callable, for a reason other than "not found".')
 }
 
+{
+  // Read-only duplicate pre-check with a fabricated school and checksum: must answer exactly false (and nothing else).
+  const r = await send('POST', '/rest/v1/rpc/school_image_already_present', { body: { p_school_id: NIL_UUID, p_sha256: randomBytes(32).toString('hex') } })
+  const name = 'POST school_image_already_present (fabricated school and checksum)'
+  if (isNetworkError(r)) report('UNEXPECTED', name, r, 'network error.')
+  else if (is2xx(r) && r.json === false) report('PASS', name, r, 'answers only true/false; false for a checksum no school has.')
+  else if (is2xx(r)) report('FAIL', name, r, 'answered something other than false for a fabricated checksum.')
+  else if (isNotFound(r)) report('INCONCLUSIVE', name, r, 'function not found: migration 20261015090001 may not be applied yet.')
+  else report('UNEXPECTED', name, r, 'not callable, for a reason other than "not found".')
+}
+
 console.log('\n3) Administrator RPCs must not succeed for an anonymous caller (POST; dummy arguments that match nothing)')
 const adminCalls = [
   ['admin_create_order', { p_school_id: null, p_customer_name: 'verification', p_service: 'verification', p_quantity: 1, p_order_date: '2000-01-01', p_expected_delivery: '2000-01-02', p_internal_notes: null }],
@@ -219,6 +233,9 @@ const adminCalls = [
   ['admin_set_order_status', { p_order_id: NIL_UUID, p_status: 'Printing' }],
   ['admin_summary', {}],
   ['admin_review_file', { p_file_id: NIL_UUID, p_status: 'approved', p_notes: null }],
+  ['admin_register_school_image', { p_school_id: NIL_UUID, p_storage_path: `schools/${NIL_UUID}/${NIL_UUID}.jpg`, p_original_name: 'verification.jpg', p_sha256: '0'.repeat(64), p_alt_text: null }],
+  ['admin_set_primary_school_image', { p_image_id: NIL_UUID }],
+  ['admin_review_school_image', { p_image_id: NIL_UUID, p_decision: 'approved' }],
 ]
 for (const [fn, body] of adminCalls) {
   const r = await send('POST', `/rest/v1/rpc/${fn}`, { body })
@@ -228,7 +245,8 @@ for (const [fn, body] of adminCalls) {
   else if (isDenied(r)) report('PASS', name, r, 'explicitly denied (insufficient privilege).')
   else if (isNotFound(r)) {
     const note = fn === 'admin_summary' ? ' admin_summary is added by migration 20261012090001; "not found" is expected until it is applied.'
-      : fn === 'admin_review_file' ? ' admin_review_file is added by migration 20261013090001; "not found" is expected until it is applied.' : ''
+      : fn === 'admin_review_file' ? ' admin_review_file is added by migration 20261013090001; "not found" is expected until it is applied.'
+      : fn.includes('school_image') ? ' The school-image functions are added by migrations 20261014090001 / 20261015090001.' : ''
     report('INCONCLUSIVE', name, r, `function not found for this caller. Consistent with a missing EXECUTE grant, but equally with the migration not being applied or the arguments not matching, so it does not prove denial.${note} Use the has_function_privilege query in docs/supabase/testing.md.`)
   } else report('UNEXPECTED', name, r, 'rejected, but not as a clear permission denial.')
 }

@@ -2,12 +2,12 @@ import { motion, useReducedMotion } from 'motion/react'
 import { Check, CheckCircle2, Copy, RotateCcw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { DemoSubmissionNotice } from '@/components/shared/DemoSubmissionNotice'
 import { WhatsAppButton } from '@/components/shared/WhatsAppButton'
 import { Button } from '@/components/ui/button'
 import { copyText } from '@/lib/clipboard'
 import { formatBytes, formatDateTime } from '@/lib/format'
 import { waMessages } from '@/lib/whatsapp'
-import { dataSource } from '@/services'
 import type { FileUploadResult } from '@/types'
 import { FILE_TYPE_LABEL } from '@/validations/upload'
 
@@ -81,11 +81,7 @@ export function UploadSuccess({ result, onReset }: { result: FileUploadResult; o
         <WhatsAppButton size="lg" label="WhatsApp Us" message={waMessages.fileUploaded(result.referenceNo)} />
       </div>
 
-      {dataSource === 'mock' && (
-        <p className="mx-auto mt-5 max-w-md rounded-xl bg-gold-100 px-4 py-3 text-xs leading-relaxed text-navy-900">
-          <strong>Demo notice:</strong> this submission is simulated. The file is not stored and the details above will be cleared when the page is refreshed.
-        </p>
-      )}
+      <DemoSubmissionNotice className="mx-auto mt-5 max-w-md" />
     </div>
   )
 }

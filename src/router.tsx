@@ -1,6 +1,6 @@
 import { createBrowserRouter } from 'react-router-dom'
 import { RequireAdmin } from '@/features/auth/RequireAdmin'
-import { AdminLayout } from '@/layouts/AdminLayout'
+import { LazyAdminLayout } from '@/layouts/LazyAdminLayout'
 import { PublicLayout } from '@/layouts/PublicLayout'
 import { HomePage } from '@/pages/HomePage'
 import { FileUploadPage } from '@/pages/FileUploadPage'
@@ -12,21 +12,12 @@ import { StudentFormPage } from '@/pages/StudentFormPage'
 import { SchoolSubmissionPage } from '@/pages/SchoolSubmissionPage'
 import { ServicesPage } from '@/pages/ServicesPage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
-import { AdminDashboardPage } from '@/pages/admin/AdminDashboardPage'
-import { AdminAdvertisementsPage } from '@/pages/admin/AdminAdvertisementsPage'
-import { AdminFeedbackPage } from '@/pages/admin/AdminFeedbackPage'
-import { AdminFilesPage } from '@/pages/admin/AdminFilesPage'
-import { AdminOrderDetailPage } from '@/pages/admin/AdminOrderDetailPage'
-import { AdminOrdersPage } from '@/pages/admin/AdminOrdersPage'
-import { AdminServicesPage } from '@/pages/admin/AdminServicesPage'
-import { AdminStudentDetailPage } from '@/pages/admin/AdminStudentDetailPage'
-import { AdminStudentsPage } from '@/pages/admin/AdminStudentsPage'
-import { AdminSchoolDetailPage } from '@/pages/admin/AdminSchoolDetailPage'
-import { AdminSchoolsPage } from '@/pages/admin/AdminSchoolsPage'
+import { RouteErrorPage } from '@/pages/RouteErrorPage'
 
 export const router = createBrowserRouter([
   {
     element: <PublicLayout />,
+    errorElement: <RouteErrorPage />,
     children: [
       { path: '/', element: <HomePage /> },
       { path: '/student-form', element: <StudentFormPage /> },
@@ -45,24 +36,25 @@ export const router = createBrowserRouter([
   {
     path: '/admin',
     // The admin area stays closed until the signed-in user's administrator role is verified (a UI gate;
-    // the database enforces the real permissions).
+    // the database enforces the real permissions). Admin pages are separate chunks, loaded only after that check.
     element: (
       <RequireAdmin>
-        <AdminLayout />
+        <LazyAdminLayout />
       </RequireAdmin>
     ),
+    errorElement: <RouteErrorPage />,
     children: [
-      { index: true, element: <AdminDashboardPage />, handle: { title: 'Dashboard' } },
-      { path: 'schools', element: <AdminSchoolsPage />, handle: { title: 'Schools' } },
-      { path: 'schools/:schoolId', element: <AdminSchoolDetailPage />, handle: { title: 'School Details' } },
-      { path: 'students', element: <AdminStudentsPage />, handle: { title: 'Students' } },
-      { path: 'students/:studentId', element: <AdminStudentDetailPage />, handle: { title: 'Student Details' } },
-      { path: 'orders', element: <AdminOrdersPage />, handle: { title: 'Orders' } },
-      { path: 'orders/:orderId', element: <AdminOrderDetailPage />, handle: { title: 'Order Details' } },
-      { path: 'files', element: <AdminFilesPage />, handle: { title: 'Files' } },
-      { path: 'advertisements', element: <AdminAdvertisementsPage />, handle: { title: 'Advertisements' } },
-      { path: 'feedback', element: <AdminFeedbackPage />, handle: { title: 'Feedback' } },
-      { path: 'services', element: <AdminServicesPage />, handle: { title: 'Services' } },
+      { index: true, lazy: () => import('@/pages/admin/AdminDashboardPage').then((m) => ({ Component: m.AdminDashboardPage })), handle: { title: 'Dashboard' } },
+      { path: 'schools', lazy: () => import('@/pages/admin/AdminSchoolsPage').then((m) => ({ Component: m.AdminSchoolsPage })), handle: { title: 'Schools' } },
+      { path: 'schools/:schoolId', lazy: () => import('@/pages/admin/AdminSchoolDetailPage').then((m) => ({ Component: m.AdminSchoolDetailPage })), handle: { title: 'School Details' } },
+      { path: 'students', lazy: () => import('@/pages/admin/AdminStudentsPage').then((m) => ({ Component: m.AdminStudentsPage })), handle: { title: 'Students' } },
+      { path: 'students/:studentId', lazy: () => import('@/pages/admin/AdminStudentDetailPage').then((m) => ({ Component: m.AdminStudentDetailPage })), handle: { title: 'Student Details' } },
+      { path: 'orders', lazy: () => import('@/pages/admin/AdminOrdersPage').then((m) => ({ Component: m.AdminOrdersPage })), handle: { title: 'Orders' } },
+      { path: 'orders/:orderId', lazy: () => import('@/pages/admin/AdminOrderDetailPage').then((m) => ({ Component: m.AdminOrderDetailPage })), handle: { title: 'Order Details' } },
+      { path: 'files', lazy: () => import('@/pages/admin/AdminFilesPage').then((m) => ({ Component: m.AdminFilesPage })), handle: { title: 'Files' } },
+      { path: 'advertisements', lazy: () => import('@/pages/admin/AdminAdvertisementsPage').then((m) => ({ Component: m.AdminAdvertisementsPage })), handle: { title: 'Advertisements' } },
+      { path: 'feedback', lazy: () => import('@/pages/admin/AdminFeedbackPage').then((m) => ({ Component: m.AdminFeedbackPage })), handle: { title: 'Feedback' } },
+      { path: 'services', lazy: () => import('@/pages/admin/AdminServicesPage').then((m) => ({ Component: m.AdminServicesPage })), handle: { title: 'Services' } },
     ],
   },
 ])

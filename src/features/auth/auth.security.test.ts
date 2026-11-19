@@ -43,7 +43,13 @@ describe('no public sign-up and no role self-assignment', () => {
   it('the router only exposes /login as an authentication route (no register or signup route)', () => {
     const router = fs.readFileSync(path.join(SRC, 'router.tsx'), 'utf8')
     expect(router).not.toMatch(/path:\s*'\/?(register|signup|sign-up|reset|forgot)/i)
-    expect(router).toMatch(/<RequireAdmin>\s*<AdminLayout \/>\s*<\/RequireAdmin>/)
+    expect(router).toMatch(/<RequireAdmin>\s*<LazyAdminLayout \/>\s*<\/RequireAdmin>/)
+    // Every admin page is a child of that guarded route (none is reachable outside it).
+    const admin = router.slice(router.indexOf("path: '/admin'"))
+    expect(router.slice(0, router.indexOf("path: '/admin'"))).not.toMatch(/pages\/admin\//)
+    expect(admin.match(/import\('@\/pages\/admin\//g)).toHaveLength(11)
+    // The lazy wrapper only defers loading: it renders the real admin layout.
+    expect(fs.readFileSync(path.join(SRC, 'layouts/LazyAdminLayout.tsx'), 'utf8')).toMatch(/import\('\.\/AdminLayout'\)/)
   })
 })
 
@@ -53,7 +59,7 @@ describe('no privileged credentials in browser code', () => {
     for (const f of [...appFiles, path.join(SRC, 'vite-env.d.ts'), path.join(ROOT, '.env.example')].filter((x) => fs.existsSync(x))) {
       for (const m of fs.readFileSync(f, 'utf8').matchAll(/VITE_[A-Z0-9_]+/g)) names.add(m[0])
     }
-    expect([...names].sort()).toEqual(['VITE_DATA_SOURCE', 'VITE_SUPABASE_PUBLISHABLE_KEY', 'VITE_SUPABASE_URL'])
+    expect([...names].sort()).toEqual(['VITE_ALLOW_DEMO_IN_PRODUCTION', 'VITE_DATA_SOURCE', 'VITE_SUPABASE_PUBLISHABLE_KEY', 'VITE_SUPABASE_URL'])
     for (const n of names) expect(n).not.toMatch(/SECRET|SERVICE|PRIVATE|PASSWORD|DB_|DATABASE/)
   })
 
@@ -82,7 +88,8 @@ describe('no privileged credentials in browser code', () => {
 describe('public workflows are independent of the auth module', () => {
   it('src/services/index.ts chooses the data source in one place and keeps the mock repositories for demo mode', () => {
     const wiring = fs.readFileSync(path.join(SRC, 'services/index.ts'), 'utf8')
-    expect(wiring).toMatch(/from '\.\/mock/)
+    expect(wiring).toMatch(/import\('\.\/mock\/demoRepositories'\)/) // demo repositories: loaded only in builds that may use them
+    expect(wiring).toMatch(/const DEMO_BUILD = !import\.meta\.env\.PROD \|\| import\.meta\.env\.VITE_ALLOW_DEMO_IN_PRODUCTION === 'true'/)
     expect(wiring).toMatch(/resolveDataSource\(/)
     expect(wiring).not.toMatch(/features\/auth/)
   })

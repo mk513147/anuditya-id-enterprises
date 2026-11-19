@@ -1,4 +1,5 @@
 import { LogOut, Menu, X } from 'lucide-react'
+import { ScrollToTop } from '@/components/shared/ScrollToTop'
 import { useEffect, useState } from 'react'
 import { Outlet, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -44,6 +45,7 @@ export function AdminLayout() {
 
   return (
     <div className="min-h-svh bg-surface lg:grid lg:grid-cols-[16rem_minmax(0,1fr)]">
+      <ScrollToTop mainId="admin-main" />
       <a href="#admin-main" className="sr-only z-50 rounded-md bg-navy-900 px-4 py-2 text-white focus:not-sr-only focus:fixed focus:left-4 focus:top-4">
         Skip to content
       </a>

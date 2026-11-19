@@ -111,10 +111,16 @@ export function AdminStudentsPage() {
           data ? (
             <span aria-live="polite">
               <strong className="text-ink" data-testid="total-count">{data.total}</strong> {data.total === 1 ? 'student matches' : 'students match'} the current view ·{' '}
-              <span data-testid="active-count">{data.counts.active}</span> active · <span data-testid="archived-count">{data.counts.archived}</span> archived ·{' '}
-              <button type="button" className="font-semibold text-royal-700 underline-offset-2 hover:underline" onClick={() => update({ approval: 'pending', status: 'active' })}>
-                <span data-testid="pending-count">{data.counts.pending}</span> pending review
-              </button>
+              {data.counts ? (
+                <>
+                  <span data-testid="active-count">{data.counts.active}</span> active · <span data-testid="archived-count">{data.counts.archived}</span> archived ·{' '}
+                  <button type="button" className="font-semibold text-royal-700 underline-offset-2 hover:underline" onClick={() => update({ approval: 'pending', status: 'active' })}>
+                    <span data-testid="pending-count">{data.counts.pending}</span> pending review
+                  </button>
+                </>
+              ) : (
+                <span data-testid="counts-unavailable">overall totals are unavailable right now</span>
+              )}
             </span>
           ) : (
             'Find a student, review new submissions, open the full record, edit details or archive it.'

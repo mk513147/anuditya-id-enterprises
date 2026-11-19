@@ -1,5 +1,10 @@
 # Public pages: Job Status, Advertisement, Feedback
 
+> **Status (2026-10-30).** This page was written for the in-memory prototype. The app now runs on Supabase in production
+> (demo data only with an explicit opt-in; see the root README). Statements below about in-memory data, the absence of
+> authentication or "production notes, later" are **historical**; the current behaviour is noted inline where it differs.
+> Current security model: [supabase/security.md](supabase/security.md); audit: [audit/final-audit-2026-10-27.md](audit/final-audit-2026-10-27.md).
+
 All three read and write through repository contracts in `src/services/types.ts`
 (`OrderRepository`, `AdvertisementRepository`, `FeedbackRepository`) and the shared in-memory database
 (`src/services/mock/db.ts`). Nothing is persisted: a reload resets the prototype, and nothing is written to
@@ -20,7 +25,8 @@ Demo order references (one per stage): `JOB-2026-0007` Order Received, `-0006` D
 
 ## Job Status (`/job-status`)
 
-- The reference lives in the URL (`?ref=JOB-2026-0003`), so a result can be shared and Back works.
+- **Now:** the page asks for the order number **and** the secret tracking code. `?ref=` only pre-fills the order number;
+  the code is never put in the URL, and a result cannot be shared by link (see [order-management.md](order-management.md)).
 - Input is normalised (`src/lib/orderReference.ts`): trimmed, upper-cased, inner whitespace becomes a hyphen.
   Lookup is an **exact** match on the normalised value. There is no prefix, substring or fuzzy matching, so a partial
   or malformed number can never return another customer's order. Malformed input is rejected by the form and, as a
@@ -34,11 +40,9 @@ Demo order references (one per stage): `JOB-2026-0007` Order Received, `-0006` D
 - **Cancelled orders:** the `Order` model has no cancelled status, so none is shown. If cancellation is added
   later, add it to `ORDER_STATUSES` and render a distinct state in `OrderResult` instead of the timeline.
 
-**Production notes.** Order numbers here are sequential and therefore guessable, so anyone could read other
-customers' order status (school name, service, quantity, dates). Before going live, either issue an unguessable
-tracking code per order, or require a second factor (for example the last 4 digits of the contact phone), and rate-limit
-the endpoint. Expose the lookup through an RPC / edge function that returns only the whitelisted columns; do not grant
-anonymous `SELECT` on the orders table.
+**Done since:** an unguessable tracking code per order is required (hash stored only), the lookup is the `track_order`
+RPC returning whitelisted columns, and anonymous users have no table access (verified read-only on the hosted project).
+**Still open:** server-side rate limiting (audit F-02).
 
 ## Advertisement (`/advertisement`)
 
@@ -64,7 +68,8 @@ anonymous `SELECT` on the orders table.
   clicks. On failure the form keeps every value and shows Try Again; the form is only reset after success.
 - The data layer re-validates name, message and rating, so the form is not the only gatekeeper.
 
-**Production notes.** The public submit endpoint will need rate limiting and bot protection (CAPTCHA or a
-honeypot), since it accepts text from anyone. Escape or sanitise message text wherever it is rendered outside React.
+**Now:** submissions go through `submit_feedback`, which always stores `pending`; a retry of the same attempt returns
+the original row (migration `20261017090001`). The form tells visitors that an approved name and organisation are
+published. **Still open:** rate limiting and bot protection (audit F-02), since it accepts text from anyone. Escape or sanitise message text wherever it is rendered outside React.
 RLS: anonymous users may `INSERT` with `status = 'pending'` (enforce with a column default and a CHECK / policy
 `WITH CHECK (status = 'pending')`) and may `SELECT` only `status = 'approved'` rows.

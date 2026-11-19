@@ -1,20 +1,29 @@
 import { forEachLimit } from '@/lib/concurrency'
 import { STUDENT_APPROVAL_STATUSES, type StudentEditInput } from '@/types'
+import { inspectPhoto } from '@/validations/student'
 import { RepositoryError } from '../errors'
 import { STUDENT_EXPORT_LIMIT, type StudentListParams, type StudentRepository } from '../types'
 import { ORDER_COLUMNS, STUDENT_WITH_SCHOOL, toAdminStudent, toOrder, toStudent, type OrderRow, type StudentRow } from './rows'
-import { fetchSummary } from './summary'
+import { fetchSummary, fetchSummaryOrNull } from './summary'
 import { fetchPage, guarded, ilikeAny, isUuid, localDayBounds, requireClient, requireId, searchTerm, toRepositoryError, unwrap, type Client } from './shared'
 
 const PHOTO_BUCKET = 'student-photos'
 /** How long a photo link shown on the student page stays valid. Short: it is a picture of a minor. */
 export const PHOTO_URL_SECONDS = 300
 
-/** The photo's stored name is random (never the original file name, never anything identifying). */
-function photoObjectName(file: File): { path: string; contentType: string } {
-  const png = file.type === 'image/png' || /\.png$/i.test(file.name)
-  return { path: `submissions/${crypto.randomUUID()}.${png ? 'png' : 'jpg'}`, contentType: png ? 'image/png' : 'image/jpeg' }
+/** The photo's stored name is random (never the original file name, never anything identifying); its type comes from the bytes. */
+async function photoObjectName(file: File): Promise<{ path: string; contentType: string; data: Blob }> {
+  const check = await inspectPhoto(file)
+  if (!check.ok) throw new RepositoryError('invalid_input', check.message, undefined, { photo: check.message })
+  return { path: `submissions/${crypto.randomUUID()}.${check.ext}`, contentType: check.mime, data: check.data }
 }
+
+/**
+ * Photos uploaded in this page session whose submission is not confirmed yet, keyed by the File the visitor chose. A retry
+ * with the same photo reuses the object (no second upload), and the database answers a repeat of the same submission with
+ * its original reference number instead of creating a duplicate (F-24). Memory only, never browser storage.
+ */
+const pendingPhotos = new WeakMap<File, { path: string; contentType: string; data: Blob }>()
 
 const SUBMIT_ERRORS = { invalid_photo: 'invalid_input', photo_not_uploaded: 'invalid_input' } as const
 
@@ -72,11 +81,17 @@ export function createSupabaseStudentRepository(client: Client | null): StudentR
       // 1. The photo goes into the PRIVATE bucket under a random name. Anonymous visitors may only insert there; they can
       //    never read, list, overwrite or delete objects. 2. The database function checks the object really exists, has
       //    the allowed type/size and is unused, re-checks the school, and stores the record as 'pending'.
-      const { path, contentType } = photoObjectName(input.photo)
-      const upload = await guarded(() => c.storage.from(PHOTO_BUCKET).upload(path, input.photo, { contentType, upsert: false, cacheControl: '0' }))
-      if (upload.error) throw toRepositoryError(upload.error)
-      const rows = unwrap(
-        await guarded(() =>
+      let photo = pendingPhotos.get(input.photo)
+      if (!photo) {
+        photo = await photoObjectName(input.photo)
+        const { path, contentType, data } = photo
+        // The cleaned copy (metadata removed) is uploaded, never the original file.
+        const upload = await guarded(() => c.storage.from(PHOTO_BUCKET).upload(path, data, { contentType, upsert: false, cacheControl: '0' }))
+        if (upload.error) throw toRepositoryError(upload.error)
+        pendingPhotos.set(input.photo, photo)
+      }
+      const path = photo.path
+      const res = await guarded(() =>
           Promise.resolve(
             c.rpc('submit_student', {
               p_school_id: input.schoolId,
@@ -98,11 +113,14 @@ export function createSupabaseStudentRepository(client: Client | null): StudentR
               p_photo_path: path,
             }),
           ),
-        ),
-        { byMessage: SUBMIT_ERRORS, unique: 'invalid_input' },
-      ) as { reference_no: string; submitted_at: string; school_name: string }[]
+        )
+      // The database refused this photo for these details (e.g. they were edited after a stored first attempt): the next
+      // try uploads a fresh object rather than presenting this one again.
+      if ((res.error as { message?: string } | null)?.message === 'invalid_photo') pendingPhotos.delete(input.photo)
+      const rows = unwrap(res, { byMessage: SUBMIT_ERRORS, unique: 'invalid_input' }) as { reference_no: string; submitted_at: string; school_name: string }[]
       const r = rows[0]
       if (!r) throw new RepositoryError('unknown', 'The submission could not be confirmed. Please try again.')
+      pendingPhotos.delete(input.photo)
       return { referenceNo: r.reference_no, submittedAt: r.submitted_at, schoolName: r.school_name }
     },
 
@@ -112,12 +130,12 @@ export function createSupabaseStudentRepository(client: Client | null): StudentR
       const query = () => applyFilters(c, params, true)
       const [page, summary] = await Promise.all([
         fetchPage<StudentRow>((from, to) => query().range(from, to), params.page, params.pageSize),
-        fetchSummary(c),
+        fetchSummaryOrNull(c),
       ])
       return {
         ...page,
         items: page.items.map(toAdminStudent),
-        counts: {
+        counts: summary && {
           active: summary.students.notArchived,
           archived: summary.students.archived,
           pending: summary.students.pending,
@@ -183,15 +201,28 @@ export function createSupabaseStudentRepository(client: Client | null): StudentR
       const c = requireClient(client)
       checkFilters(params)
       const batch = 1000
-      const rows: StudentRow[] = []
-      // Pages of 1000 (the API's default maximum), stopping at the export cap. One more row than the cap tells us it was hit.
-      while (rows.length <= STUDENT_EXPORT_LIMIT) {
-        const from = rows.length
-        const data = unwrap(await guarded(() => Promise.resolve(applyFilters(c, params, false).range(from, from + batch - 1)))) as StudentRow[]
-        rows.push(...data)
-        if (data.length < batch) break
+      const want = STUDENT_EXPORT_LIMIT + 1 // one row past the cap tells us it was hit
+      const byId = new Map<string, StudentRow>()
+      let total: number | null = null
+      // Never stop on a short page: the server may cap pages below `batch` (PostgREST max_rows), and a short page then does
+      // NOT mean the end. Stop only at the exact count, an empty page, or the cap. Rows are de-duplicated by id because new
+      // submissions can shift offsets while paging.
+      for (let from = 0; byId.size < want; ) {
+        const first = from === 0
+        const res = await guarded(() => Promise.resolve(applyFilters(c, params, first).range(from, from + batch - 1)))
+        if ((res.error as { code?: string } | null)?.code === 'PGRST103') break // offset past the end
+        const data = unwrap(res) as StudentRow[]
+        if (first) total = res.count ?? null
+        if (data.length === 0) break
+        for (const r of data) if (!byId.has(r.id)) byId.set(r.id, r)
+        from += data.length
+        if (total !== null && from >= Math.min(total, want)) break
       }
-      return { rows: rows.slice(0, STUDENT_EXPORT_LIMIT).map(toAdminStudent), truncated: rows.length > STUDENT_EXPORT_LIMIT }
+      const rows = [...byId.values()]
+      return {
+        rows: rows.slice(0, STUDENT_EXPORT_LIMIT).map(toAdminStudent),
+        truncated: rows.length > STUDENT_EXPORT_LIMIT || (total !== null && total > STUDENT_EXPORT_LIMIT),
+      }
     },
 
     async downloadPhotos(ids, { concurrency, signal, onPhoto }) {

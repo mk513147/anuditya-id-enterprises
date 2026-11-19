@@ -9,7 +9,7 @@ import { usePageTitle } from '@/hooks/usePageTitle'
 import { isValidOrderReference, normalizeOrderReference } from '@/lib/orderReference'
 import { waMessages } from '@/lib/whatsapp'
 import { dataSource } from '@/services'
-import { MOCK_DEMO_TRACKING_CODE } from '@/services/mock/orders'
+import { MOCK_DEMO_TRACKING_CODE } from '@/services/mock/demoConstants'
 
 /** Demo orders, shown ONLY when the site runs on demo data. Live tracking codes are never published anywhere. */
 const DEMO_REFS = [

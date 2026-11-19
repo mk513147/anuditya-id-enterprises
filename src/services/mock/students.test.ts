@@ -1,3 +1,4 @@
+import { pngFile } from '@/test/imageFixtures'
 import { describe, expect, it, vi } from 'vitest'
 import type { StudentEditInput } from '@/types'
 import { mockDashboardRepository } from './dashboard'
@@ -32,7 +33,7 @@ describe('student list: defaults and archive visibility', () => {
       approved: live.filter((s) => s.approvalStatus === 'approved').length,
       rejected: live.filter((s) => s.approvalStatus === 'rejected').length,
     })
-    expect(r.counts.archived).toBeGreaterThan(0)
+    expect(r.counts!.archived).toBeGreaterThan(0)
   })
 
   it('can show only archived students, or everything', async () => {
@@ -257,7 +258,7 @@ describe('archiving students', () => {
     const after = await repo.list(ALL)
     expect(after.total).toBe(before.total - 1)
     expect(ids(after)).not.toContain('stu-6')
-    expect(after.counts.archived).toBe(before.counts.archived + 1)
+    expect(after.counts!.archived).toBe(before.counts!.archived + 1)
     expect(ids(await repo.list({ ...ALL, status: 'archived' }))).toContain('stu-6')
     expect(ids(await repo.list({ ...ALL, status: 'all' }))).toContain('stu-6')
     expect((await repo.getDetail('stu-6')).student.isArchived).toBe(true) // still openable by ID
@@ -298,7 +299,7 @@ describe('archiving students', () => {
     const maxBefore = Math.max(...db.students.map((s) => Number(s.referenceNo.slice(-5))))
     const r = await repo.submit({
       schoolId: 'sch-sunrise', name: 'New Kid', fatherName: 'F', motherName: 'M', dob: '2014-01-01', className: 'Class 3', section: 'A',
-      rollNo: '1', admissionNo: 'NEW-1', address: '1 Test Road, Demo', mobile: '9876543210', photo: new File(['x'], 'p.png', { type: 'image/png' }),
+      rollNo: '1', admissionNo: 'NEW-1', address: '1 Test Road, Demo', mobile: '9876543210', photo: new File([pngFile([1]) as BlobPart], 'p.png', { type: 'image/png' }),
     })
     expect(Number(r.referenceNo.slice(-5))).toBeGreaterThan(maxBefore)
   })
@@ -313,7 +314,7 @@ describe('public submissions flow into the admin view', () => {
     const r = await repo.submit({
       schoolId: 'sch-lotus', name: 'Fresh Student', fatherName: 'F', motherName: 'M', dob: '2014-02-02', className: 'Class 3', section: 'B',
       rollNo: '8', admissionNo: 'LIS-NEW-8', address: '8 Test Road, Demo', mobile: '9876543210', bloodGroup: 'O+', busRoute: 'Route 9',
-      photo: new File(['x'], 'p.png', { type: 'image/png' }),
+      photo: new File([pngFile([1]) as BlobPart], 'p.png', { type: 'image/png' }),
     })
     const found = (await repo.list({ ...ALL, search: r.referenceNo })).items[0]
     expect(found).toMatchObject({ name: 'Fresh Student', schoolId: 'sch-lotus', schoolName: 'Lotus International School', isArchived: false, bloodGroup: 'O+', busRoute: 'Route 9' })

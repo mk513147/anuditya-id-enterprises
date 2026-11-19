@@ -21,6 +21,8 @@ function findById(id: ID): Feedback {
   return item
 }
 
+const feedbackByRequest = new Map<string, string>()
+
 export const mockFeedbackRepository: FeedbackRepository = {
   async listApproved() {
     await delay()
@@ -32,13 +34,16 @@ export const mockFeedbackRepository: FeedbackRepository = {
 
   async submit(input) {
     await delay(900)
+    // A retry of the same attempt returns the original result, like the database (F-24).
+    const earlier = input.requestId ? feedbackByRequest.get(input.requestId) : undefined
+    if (earlier) return { id: earlier, status: 'pending' }
     const name = input.name.trim()
     if (name.toUpperCase() === MOCK_FEEDBACK_FAILURE_NAME) throw new Error('Mock feedback failure')
 
     // The data layer re-checks the essentials; the form is never the only gatekeeper.
     const message = input.message.trim()
     if (!name || !message || !Number.isInteger(input.rating) || input.rating < 1 || input.rating > 5) {
-      throw new Error('Invalid feedback')
+      throw new RepositoryError('invalid_input', 'Please check your name, rating and message.')
     }
 
     const feedback: Feedback = {
@@ -51,6 +56,7 @@ export const mockFeedbackRepository: FeedbackRepository = {
       createdAt: new Date().toISOString(),
     }
     db.feedback.push(feedback)
+    if (input.requestId) feedbackByRequest.set(input.requestId, feedback.id)
     return { id: feedback.id, status: 'pending' }
   },
 

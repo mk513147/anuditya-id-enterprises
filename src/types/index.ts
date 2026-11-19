@@ -308,7 +308,10 @@ export interface Feedback {
 }
 
 /** What the public feedback form submits. New feedback is always stored as pending approval. */
-export type FeedbackInput = Pick<Feedback, 'name' | 'organization' | 'rating' | 'message'>
+export type FeedbackInput = Pick<Feedback, 'name' | 'organization' | 'rating' | 'message'> & {
+  /** Random id for this submission attempt; a retry with the same id returns the original result (no duplicate). */
+  requestId?: ID
+}
 
 export interface FeedbackSubmissionResult {
   id: ID

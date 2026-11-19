@@ -19,6 +19,9 @@ import { RatingInput } from './RatingInput'
 export function FeedbackForm({ onSubmitted }: { onSubmitted: () => void }) {
   const submit = useSubmitFeedback()
   const inFlight = useRef(false) // synchronous guard: state is stale between two rapid clicks
+  // One random id per submission attempt. Retrying the SAME unchanged form after a failure or timeout reuses it, so the
+  // database returns the original result instead of storing the feedback twice. Changing anything starts a new attempt.
+  const attempt = useRef<{ key: string; id: string } | null>(null)
   const {
     register, control, handleSubmit,
     formState: { errors, isSubmitting },
@@ -34,7 +37,10 @@ export function FeedbackForm({ onSubmitted }: { onSubmitted: () => void }) {
     if (inFlight.current) return // ignore repeated clicks while a request is pending
     inFlight.current = true
     try {
-      await submit.mutateAsync({ name: v.name, organization: v.organization || undefined, rating: v.rating as 1 | 2 | 3 | 4 | 5, message: v.message })
+      const key = JSON.stringify(v)
+      if (attempt.current?.key !== key) attempt.current = { key, id: crypto.randomUUID() }
+      await submit.mutateAsync({ name: v.name, organization: v.organization || undefined, rating: v.rating as 1 | 2 | 3 | 4 | 5, message: v.message, requestId: attempt.current.id })
+      attempt.current = null
       onSubmitted()
     } catch {
       // Surfaced through submit.isError below; the form keeps every value so the visitor can retry.
@@ -49,6 +55,11 @@ export function FeedbackForm({ onSubmitted }: { onSubmitted: () => void }) {
     <form onSubmit={submitForm} noValidate aria-busy={busy} className="space-y-1">
       <p className="mb-3 text-sm text-muted-ink">
         Fields marked <span className="font-bold text-destructive">*</span> are required. We do not ask for a phone number or e-mail.
+      </p>
+      <p className="mb-3 rounded-xl bg-royal-50 px-3 py-2 text-sm text-navy-900" data-testid="feedback-publication-notice">
+        If we approve your feedback, it is shown publicly on this website with the <strong>name</strong> and{' '}
+        <strong>organization</strong> you enter here, your rating and your message. Use only the name you are happy to
+        have published.
       </p>
 
       <FormField id="fb-name" label="Your name" required error={errors.name?.message}>

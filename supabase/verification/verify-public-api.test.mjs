@@ -114,6 +114,7 @@ function fakeApi(mode = 'secure') {
           if (!('p_tracking_code' in body)) return json(res, 404, { code: 'PGRST202', message: 'Could not find the function public.track_order(p_order_no)' })
           return json(res, 200, [])
         }
+        if (fn === 'school_image_already_present') return json(res, 200, mode === 'leaky-image-check' ? true : false)
         if (fn === 'resolve_school') return json(res, 200, [{ status: 'not_found', school_id: null, name: null, slug: null }])
         if (fn === 'list_active_schools') return json(res, 200, mode === 'extra-columns' ? [{ id: 'a', name: 'b', phone: '9000000000' }] : [{ id: 'a', name: 'b' }])
         return json(res, 200, [])
@@ -177,6 +178,21 @@ describe('the script against a fake API', { timeout: 30_000 }, () => {
     r = await runScript({ SUPABASE_URL: current.url, SUPABASE_ANON_KEY: KEY })
     expect(r.code).toBe(1)
     expect(r.out).toMatch(/\[FAIL\] POST admin_create_order/)
+    expect(r.out).toMatch(/\[FAIL\] POST admin_review_school_image/)
+  })
+
+  it('covers school images: the table, the bucket, the admin image functions and the read-only pre-check; never submits', async () => {
+    current = await fakeApi('secure')
+    const { out } = await runScript({ SUPABASE_URL: current.url, SUPABASE_ANON_KEY: KEY })
+    expect(out).toMatch(/\[PASS\] GET school_images/)
+    for (const fn of ['admin_register_school_image', 'admin_set_primary_school_image', 'admin_review_school_image']) expect(out).toContain(`[PASS] POST ${fn}`)
+    expect(out).toMatch(/\[PASS\] POST school_image_already_present/)
+    expect(out).toMatch(/LIST school-images/)
+    expect(current.seen.some((r) => /submit_school_image/.test(r.url))).toBe(false)
+    current.server.close()
+    current = await fakeApi('leaky-image-check')
+    const leaky = await runScript({ SUPABASE_URL: current.url, SUPABASE_ANON_KEY: KEY })
+    expect(leaky.out).toMatch(/\[FAIL\] POST school_image_already_present/)
   })
 
   it('reports FAIL when a public function returns more than its public columns', async () => {

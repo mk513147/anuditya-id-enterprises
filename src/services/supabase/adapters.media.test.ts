@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { jpegFile } from '@/test/imageFixtures'
 import { isRepositoryError } from '../errors'
 import type { StudentPhotoResult } from '../types'
 import { createFakeClient, type RecordedCall, type Responder } from './fakeClient'
@@ -6,7 +7,7 @@ import { createSupabaseRepositories } from './index'
 
 const SCHOOL = 'd0000000-0000-4000-8000-000000000001'
 const IMAGE = 'e0000000-0000-4000-8000-000000000001'
-const jpeg = (name = 'Front gate.jpg', extra = 'x') => new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), extra], name, { type: 'image/jpeg' })
+const jpeg = (name = 'Front gate.jpg', extra = 'x') => new File([jpegFile(extra) as BlobPart], name, { type: 'image/jpeg' })
 const rejection = async (p: Promise<unknown>) => p.then(() => null, (e: unknown) => e)
 const opArgs = (c: RecordedCall, op: string) => c.ops.filter((o) => o.op === op).map((o) => o.args)
 const setup = (responder?: Responder) => {

@@ -11,7 +11,9 @@ Every module now has a Supabase repository (`src/services/supabase/`) next to th
 | --- | --- | --- | --- |
 | `supabase` | any | valid | live data |
 | `supabase` | any | missing/invalid | live mode; every request fails with `not_configured` and a banner explains the site cannot reach its database. **Never demo data.** |
-| `mock` | any | any | demo data, labelled "Demo mode" on every page |
+| `mock` | development / tests | any | demo data, labelled "Demo mode" on every page and on every success screen |
+| `mock` | production, with `VITE_ALLOW_DEMO_IN_PRODUCTION=true` | any | demo data (deliberate public demo only) |
+| `mock` | production, without that flag | any | **refused**: behaves as unset (live, fail closed); a console error names the setting |
 | unset | production | any | live (fail closed) |
 | unset | development / tests | valid | live |
 | unset | development / tests | missing | demo data (so `npm run dev` and `npm test` work without credentials) |

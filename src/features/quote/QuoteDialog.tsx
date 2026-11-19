@@ -1,8 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { CheckCircle2, Loader2 } from 'lucide-react'
+import { MessageCircle } from 'lucide-react'
 import { useState } from 'react'
 import { Controller, useForm } from 'react-hook-form'
-import { toast } from 'sonner'
 import { FormField } from '@/components/shared/FormField'
 import { WhatsAppButton } from '@/components/shared/WhatsAppButton'
 import { Button } from '@/components/ui/button'
@@ -12,7 +11,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea'
 import { usePublicServices } from '@/features/services/hooks'
 import { BUSINESS } from '@/lib/business'
-import { delay } from '@/lib/delay'
 import { quoteSchema, type QuoteFormValues } from '@/validations/quote'
 
 interface Props {
@@ -32,8 +30,9 @@ function QuoteForm({ onClose, defaultService }: { onClose: () => void; defaultSe
     defaultValues: { name: '', mobile: '', organization: '', service: defaultService ?? '', details: '' },
   })
 
-  const onSubmit = async (v: QuoteFormValues) => {
-    await delay(900) // mock request
+  // Nothing is sent from this form: it only writes the WhatsApp message (the quote request reaches the business only when
+  // the visitor sends it there). No simulated request, no "sent" wording.
+  const onSubmit = (v: QuoteFormValues) => {
     const lines = [
       `Hello ${BUSINESS.name}, I would like a quotation.`,
       `Service: ${v.service}`,
@@ -43,16 +42,15 @@ function QuoteForm({ onClose, defaultService }: { onClose: () => void; defaultSe
       v.details && `Details: ${v.details}`,
     ].filter(Boolean)
     setMessage(lines.join('\n'))
-    toast.success('Quote request prepared')
   }
 
   if (message) {
     return (
       <div className="flex flex-col items-center gap-4 py-4 text-center">
-        <CheckCircle2 className="size-12 text-emerald-600" aria-hidden />
+        <MessageCircle className="size-12 text-emerald-600" aria-hidden />
         <DialogHeader className="items-center text-center">
-          <DialogTitle>Your quote request is ready</DialogTitle>
-          <DialogDescription>Send it on WhatsApp so our team can reply with pricing quickly.</DialogDescription>
+          <DialogTitle>Your message is written — not sent yet</DialogTitle>
+          <DialogDescription>Nothing has been sent so far. Press “Send on WhatsApp” and send the message there; our team replies with pricing on WhatsApp.</DialogDescription>
         </DialogHeader>
         <WhatsAppButton size="lg" className="w-full" message={message} label="Send on WhatsApp" />
         <Button variant="ghost" onClick={onClose}>
@@ -66,7 +64,7 @@ function QuoteForm({ onClose, defaultService }: { onClose: () => void; defaultSe
     <>
       <DialogHeader>
         <DialogTitle>Get a Quote</DialogTitle>
-        <DialogDescription>Tell us what you need. We will get back to you with pricing.</DialogDescription>
+        <DialogDescription>Tell us what you need. We write it into a WhatsApp message for you to send; we reply with pricing there.</DialogDescription>
       </DialogHeader>
       <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-1">
         <FormField id="q-name" label="Your name" required error={errors.name?.message}>
@@ -104,8 +102,7 @@ function QuoteForm({ onClose, defaultService }: { onClose: () => void; defaultSe
           {(c) => <Textarea {...c} rows={3} placeholder="e.g. 500 student ID cards with lanyards" className="text-base" {...register('details')} />}
         </FormField>
         <Button type="submit" size="lg" className="w-full" disabled={isSubmitting}>
-          {isSubmitting && <Loader2 className="animate-spin" aria-hidden />}
-          {isSubmitting ? 'Preparing…' : 'Request Quote'}
+          Write WhatsApp message
         </Button>
       </form>
     </>

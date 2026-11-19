@@ -4,7 +4,7 @@ import { RepositoryError } from '../errors'
 import { checkSubmission } from '../fileSubmission'
 import type { AdminFileDetail, FileRepository } from '../types'
 import { FILE_COLUMNS, toAdminFile, type FileRow } from './rows'
-import { fetchSummary } from './summary'
+import { fetchSummaryOrNull } from './summary'
 import { fetchPage, guarded, ilikeAny, localDayBounds, requireClient, requireId, searchTerm, toRepositoryError, unwrap, type Client } from './shared'
 
 const BUCKET = 'school-uploads'
@@ -105,11 +105,11 @@ export function createSupabaseFileRepository(client: Client | null): FileReposit
         if (term) q = q.or(ilikeAny(['original_name', 'reference_no', 'contact_person'], term))
         return q.order('uploaded_at', { ascending: false }).order('reference_no', { ascending: false })
       }
-      const [result, summary] = await Promise.all([fetchPage<FileRow>((f, t) => query().range(f, t), page, pageSize), fetchSummary(c)])
+      const [result, summary] = await Promise.all([fetchPage<FileRow>((f, t) => query().range(f, t), page, pageSize), fetchSummaryOrNull(c)])
       return {
         ...result,
         items: result.items.map(toAdminFile),
-        counts: { total: summary.files.total, totalBytes: Number(summary.files.totalBytes), byType: summary.files.byType, byReview: summary.files.byReview },
+        counts: summary && { total: summary.files.total, totalBytes: Number(summary.files.totalBytes), byType: summary.files.byType, byReview: summary.files.byReview },
       }
     },
 

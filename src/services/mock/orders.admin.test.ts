@@ -36,9 +36,9 @@ describe('admin order list', () => {
   it('reports overall counts per status, independent of the filters', async () => {
     const r = await repo.list({ ...ALL, status: 'Printing' })
     expect(r.total).toBe(1)
-    expect(r.counts.total).toBe(db.orders.length)
-    expect(Object.values(r.counts.byStatus).reduce((a, b) => a + b, 0)).toBe(db.orders.length)
-    expect(Object.keys(r.counts.byStatus).sort()).toEqual([...ORDER_STATUSES].sort())
+    expect(r.counts!.total).toBe(db.orders.length)
+    expect(Object.values(r.counts!.byStatus).reduce((a, b) => a + b, 0)).toBe(db.orders.length)
+    expect(Object.keys(r.counts!.byStatus).sort()).toEqual([...ORDER_STATUSES].sort())
   })
 
   it('searches by order reference (case-insensitive, partial, whitespace tolerant)', async () => {

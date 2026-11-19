@@ -283,6 +283,23 @@ describe('role re-verification', () => {
     expect(c.getSnapshot().roleStatus).toBe('not-admin')
   })
 
+  it('drops the cached admin data when the role is withdrawn during a session (regression)', async () => {
+    const roles: Record<string, 'admin' | 'none'> = { 'u-admin': 'admin' }
+    const b = fakeBackend({ session: ADMIN, roles })
+    const onSignedOut = vi.fn()
+    const c = new AuthController(b, { onSignedOut })
+    c.start()
+    await tick()
+    b.emit('TOKEN_REFRESHED', ADMIN) // a re-check that still says admin clears nothing
+    await tick()
+    expect(onSignedOut).not.toHaveBeenCalled()
+    roles['u-admin'] = 'none'
+    b.emit('TOKEN_REFRESHED', ADMIN)
+    await tick()
+    expect(c.getSnapshot().roleStatus).toBe('not-admin')
+    expect(onSignedOut).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps a verified administrator signed in through a failed background re-check (the database still enforces permissions)', async () => {
     const b = fakeBackend({ session: ADMIN })
     const c = new AuthController(b)

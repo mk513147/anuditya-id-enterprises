@@ -1,4 +1,5 @@
 import { exportDate } from '@/lib/download'
+import { stripImageMetadata } from '@/lib/imageMetadata'
 import { buildWorkbook, type XlsxColumn } from '@/lib/xlsx'
 import type { AdminStudent, StudentPhotoResult } from '@/services/types'
 import type { ID } from '@/types'
@@ -111,8 +112,12 @@ export async function buildStudentPhotoExport(
             const bytes = new Uint8Array(buf)
             const ext = imageExtension(bytes)
             if (!ext || tooLarge) return
+            // Photos stored before metadata removal existed may still carry location/device data: never export it (F-07).
+            // A photo whose structure cannot be read is reported as failed rather than exported as-is.
+            const clean = stripImageMetadata(bytes, ext)
+            if (!clean) return
             const file = photoFileName(student, ext)
-            folder.file(file, bytes, { binary: true, compression: 'STORE' }) // photos are already compressed
+            folder.file(file, clean, { binary: true, compression: 'STORE' }) // photos are already compressed
             status.set(id, { status: 'included', file })
           }),
         )
@@ -132,7 +137,12 @@ export async function buildStudentPhotoExport(
   })
   zip.file('students.xlsx', await buildWorkbook([{ name: STUDENT_SHEET_NAME, columns: PHOTO_COLUMNS, rows }], { title: 'Anuditya ID – students with photos' }), { binary: true, compression: 'STORE' })
   zip.file('README.txt', readme(rows, now))
-  const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/zip', streamFiles: true }, (m: { percent: number }) => onProgress({ stage: 'archive', percent: Math.round(m.percent) }))
+  if (signal?.aborted) throw new DOMException('Export cancelled', 'AbortError')
+  const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/zip', streamFiles: true }, (m: { percent: number }) => {
+    if (!signal?.aborted) onProgress({ stage: 'archive', percent: Math.round(m.percent) })
+  })
+  // Cancelled while the archive was being written: never hand the file over (it holds personal data).
+  if (signal?.aborted) throw new DOMException('Export cancelled', 'AbortError')
   return { blob, rows }
 }
 

@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { AlertTriangle, CheckCircle2, Info, Loader2, RotateCcw, Send } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useForm } from 'react-hook-form'
+import { DemoSubmissionNotice } from '@/components/shared/DemoSubmissionNotice'
 import { FormField } from '@/components/shared/FormField'
 import { WhatsAppButton } from '@/components/shared/WhatsAppButton'
 import { Button } from '@/components/ui/button'
@@ -50,6 +51,7 @@ export function ImageSubmissionSuccess({ outcomes, onReset }: { outcomes: Outcom
           </li>
         ))}
       </ul>
+      <DemoSubmissionNotice className="mt-4" />
       <Button type="button" variant="outline" className="mt-4 h-11" onClick={onReset}>
         <RotateCcw aria-hidden /> Submit more images
       </Button>

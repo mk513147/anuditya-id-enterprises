@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import type { StudentEditInput } from '@/types'
+import { stripImageMetadata } from '@/lib/imageMetadata'
+import { sniffImage } from './imageSignature'
 
 export const PHOTO_MAX_BYTES = 2 * 1024 * 1024 // prototype limit; adjust for production
 export const PHOTO_ACCEPT = 'image/jpeg,image/png,.jpg,.jpeg,.png'
@@ -28,6 +30,39 @@ export function validatePhotoFile(file: File): string | null {
   if (file.size > PHOTO_MAX_BYTES) return `Photo must be smaller than ${PHOTO_MAX_BYTES / (1024 * 1024)} MB.`
   if (file.size === 0) return 'This file looks empty. Please choose another photo.'
   return null
+}
+
+/**
+ * Full photo check before upload: the quick checks above, then the file's first bytes must really be a JPEG or PNG
+ * (a renamed file is refused), and the browser must be able to open it (a damaged file is refused). The stored type
+ * and extension are taken from the bytes, never from the name.
+ */
+export async function inspectPhoto(file: File): Promise<{ ok: true; mime: 'image/jpeg' | 'image/png'; ext: 'jpg' | 'png'; data: Blob } | { ok: false; message: string }> {
+  const quick = validatePhotoFile(file)
+  if (quick) return { ok: false, message: quick }
+  let bytes: Uint8Array
+  try {
+    bytes = new Uint8Array(await file.arrayBuffer())
+  } catch {
+    return { ok: false, message: 'This photo could not be read. Please choose it again.' }
+  }
+  const type = sniffImage(bytes.subarray(0, 16))
+  if (!type || type.ext === 'webp') return { ok: false, message: 'This file is not a real JPG or PNG photo. Please choose another photo.' }
+  // Location, device and other metadata are removed before upload (the picture itself is not changed). F-07.
+  const clean = stripImageMetadata(bytes, type.ext)
+  if (!clean) return { ok: false, message: 'This photo is damaged and cannot be opened. Please choose another photo.' }
+  const data = new Blob([clean as BlobPart], { type: type.mime })
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(data)
+      const empty = bitmap.width === 0 || bitmap.height === 0
+      bitmap.close()
+      if (empty) return { ok: false, message: 'This photo is empty or damaged. Please choose another photo.' }
+    } catch {
+      return { ok: false, message: 'This photo is damaged and cannot be opened. Please choose another photo.' }
+    }
+  }
+  return { ok: true, mime: type.mime as 'image/jpeg' | 'image/png', ext: type.ext as 'jpg' | 'png', data }
 }
 
 /** Strips spaces/dashes and a leading +91 / 91 / 0, leaving the bare number for validation and submission. */

@@ -14,11 +14,9 @@ import { db } from './db'
  */
 export const MOCK_ORDER_LOOKUP_FAILURE_REF = 'JOB-FAIL'
 
-/**
- * DEMO ONLY: the tracking code of every seeded demo order, published on the Job Status page in demo mode so the
- * prototype can be explored. Real codes are random per order and exist only in the live database (as a hash).
- */
-export const MOCK_DEMO_TRACKING_CODE = 'DEMQA-TRACK-C2DEX-AMPLE-ABCDE'
+import { MOCK_DEMO_TRACKING_CODE } from './demoConstants'
+
+export { MOCK_DEMO_TRACKING_CODE }
 
 /** In-memory codes (canonical form), keyed by order id. Module state like `db`: reset on refresh, never in browser storage. */
 const codes = new Map<ID, string>(db.orders.map((o) => [o.id, normalizeTrackingCode(MOCK_DEMO_TRACKING_CODE)]))

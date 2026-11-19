@@ -1,21 +1,33 @@
-# Admin file management
+# School data files (public upload and admin review)
 
-Route: `/admin/files`. Details open in a dialog (no separate route).
+Public route: `/file-upload` ("Submit School Data File"). Admin route: `/admin/files` (details open in a dialog).
+Full design: [supabase/school-file-submissions.md](supabase/school-file-submissions.md).
 
-## What the prototype stores
+> **Status (2026-10-30).** Implemented against Supabase (migrations 13, 14 and 17) and in the demo repository. The
+> hosted migration history records 13–14 as applied; 17 (retry safety) is local only. The hosted anonymous API refuses to
+> read file records (verified read-only). Upload, review and download were tested locally (unit tests with a fake
+> Supabase client, PGlite emulator, demo-mode browser tests), **not** on the hosted project.
 
-The upload flow keeps **metadata only**, in `db.files` (`UploadedFile`): id, reference number (`FILE-YYYY-NNNNN`),
-original name, type (`xlsx` / `xls` / `csv`), size in bytes, upload time and an internal `storagePath`. The file
-**bytes are discarded**; the upload is a simulated transfer. The public upload page does not ask for a school,
-so new uploads have no school. Only the four seeded demo files have one. There is no processing status.
+## What is stored
 
-## Admin view
+- The file itself in the private `school-uploads` bucket at `incoming/<random uuid>.<xlsx|xls|csv>` (max 10 MB).
+  Anonymous visitors may only insert there: no read, list, overwrite or delete.
+- A record in `uploaded_files`: reference number `FILE-YYYY-NNNNN`, school, contact person and contact details,
+  category, description, optional instructions, original name, type, size and review state (`pending`, `approved`,
+  `rejected`, `corrections_required`), plus a review history (`uploaded_file_reviews`).
+- `submit_school_file` re-checks the active school, every field, the path, the stored object's size and recorded type,
+  and always stores `pending`. Since migration `20261017090001` a retry of the same submission returns the original
+  reference instead of failing.
 
-`FileRepository` gained `list` (search by name or reference, school including "none", type, upload-date range,
-pagination, overall counts and total size) and `getDetail`. Both return `AdminFile`, which omits `storagePath`.
-Ids and filters are validated in the data layer (`invalid_id`, `not_found`, `invalid_filter`).
+## Admin
 
-There is deliberately no download action and no processing-status filter or column, because the data for them
-does not exist. The detail dialog says that file contents are unavailable.
+Search, filters, pagination and overall counts; a detail dialog with the submitter's details, review notes and history;
+**Download** creates a 60-second signed link with an attachment disposition, after the record has been read under RLS.
 
-Data is in memory and resets when the page is reloaded. Real storage and downloads belong to the Supabase phase.
+## Known limitations
+
+- The stored content type is the one the browser declared; the server never inspects the bytes (audit F-05). Open
+  downloaded spreadsheets with care (do not enable macros or editing for unexpected files).
+- The submitter cannot see the review status or notes; corrections reach them only through the contact details.
+- Abandoned uploads (no record) are counted on the admin dashboard but never deleted (audit F-03 / F-08).
+- In demo mode only metadata is kept, so download is not available there.

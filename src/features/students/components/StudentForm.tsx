@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { NativeSelect } from '@/components/ui/native-select'
 import { useActiveSchools } from '@/features/schools/hooks'
 import { waMessages } from '@/lib/whatsapp'
+import { useSingleFlight } from '@/hooks/useSingleFlight'
 import { isRepositoryError } from '@/services/errors'
 import type { School, StudentSubmissionResult } from '@/types'
 import { studentSchema, toStudentFields, type StudentFormValues } from '@/validations/student'
@@ -63,7 +64,7 @@ function SchoolSelect({ error, field }: { error?: string; field: UseFormRegister
 export function StudentForm({ school, onSubmitted }: Props) {
   const submit = useSubmitStudent()
   const {
-    register, control, handleSubmit, trigger,
+    register, control, handleSubmit, trigger, setError,
     formState: { errors, isSubmitting, submitCount },
   } = useForm<StudentFormValues>({
     resolver: zodResolver(studentSchema),
@@ -75,18 +76,22 @@ export function StudentForm({ school, onSubmitted }: Props) {
     },
   })
 
-  const onSubmit = handleSubmit(async (v) => {
+  const singleFlight = useSingleFlight() // synchronous: a fast double click (or Try Again during a request) sends once
+  const onSubmit = handleSubmit((v) => singleFlight(async () => {
     try {
       const result = await submit.mutateAsync({ schoolId: v.schoolId, ...toStudentFields(v), photo: v.photo })
       onSubmitted(result)
-    } catch {
-      // Surfaced via submit.isError below; the entered data stays in the form so the user can retry.
+    } catch (e) {
+      // A photo that is not really a JPG/PNG (or is damaged) is shown on the photo field, not as a general failure.
+      if (isRepositoryError(e, 'invalid_input') && e.fieldErrors?.photo) setError('photo', { message: e.fieldErrors.photo }, { shouldFocus: true })
+      // Otherwise surfaced via submit.isError below; the entered data stays in the form so the user can retry.
     }
-  })
+  }))
 
   const errorCount = Object.keys(errors).length
   const busy = isSubmitting || submit.isPending
   const schoolGone = isRepositoryError(submit.error, 'school_unavailable')
+  const photoRejected = isRepositoryError(submit.error, 'invalid_input') && !!submit.error.fieldErrors?.photo
 
   return (
     <form onSubmit={onSubmit} noValidate aria-busy={busy} className="space-y-5">
@@ -144,7 +149,7 @@ export function StudentForm({ school, onSubmitted }: Props) {
         </p>
       )}
 
-      {submit.isError && !busy && (
+      {submit.isError && !busy && !photoRejected && (
         <div role="alert" className="rounded-xl border border-destructive/30 bg-red-50 p-4">
           <p className="flex items-start gap-2 font-semibold text-destructive">
             <AlertTriangle className="mt-0.5 size-5 shrink-0" aria-hidden />

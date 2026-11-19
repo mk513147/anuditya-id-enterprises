@@ -1,3 +1,4 @@
+import { pngFile } from '@/test/imageFixtures'
 import { describe, expect, it, vi } from 'vitest'
 import { RepositoryError } from '../errors'
 import { mockDashboardRepository } from './dashboard'
@@ -12,7 +13,7 @@ const input = (over = {}) => ({
 })
 const submission = (over = {}) => ({
   schoolId: 'sch-sunrise', name: 'Test Student', fatherName: 'F', motherName: 'M', dob: '2013-01-01', className: 'Class 5', section: 'A',
-  rollNo: '1', admissionNo: 'ADM-1', address: '1 Test Road, Demo', mobile: '9876543210', photo: new File(['x'], 'p.png', { type: 'image/png' }), ...over,
+  rollNo: '1', admissionNo: 'ADM-1', address: '1 Test Road, Demo', mobile: '9876543210', photo: new File([pngFile([1]) as BlobPart], 'p.png', { type: 'image/png' }), ...over,
 })
 
 describe('school repository', () => {
@@ -56,6 +57,17 @@ describe('school repository', () => {
     expect(err).toBeInstanceOf(RepositoryError)
     expect(err.code).toBe('duplicate_slug')
     expect(err.suggestion).toBe('st-marys-school-2')
+  })
+
+  it('an old link name stays with its school: another school cannot take it, and old links still open the right school (F-14)', async () => {
+    const a = await schools.create(input({ code: 'SLG-1', slug: 'slug-history-a', name: 'Slug History A' }))
+    const b = await schools.create(input({ code: 'SLG-2', slug: 'slug-history-b', name: 'Slug History B' }))
+    await schools.update(a.id, input({ code: 'SLG-1', slug: 'slug-history-a2', name: a.name }))
+    const err = await schools.update(b.id, input({ code: 'SLG-2', slug: 'slug-history-a', name: b.name })).catch((e) => e)
+    expect(err).toMatchObject({ code: 'duplicate_slug' })
+    expect(String(err.message)).toMatch(/used by another school before/)
+    expect(await schools.resolveBySlug('slug-history-a')).toEqual({ status: 'active', school: { id: a.id, name: a.name, slug: 'slug-history-a2' } })
+    await expect(schools.update(a.id, input({ code: 'SLG-1', slug: 'slug-history-a', name: a.name }))).resolves.toMatchObject({ slug: 'slug-history-a' })
   })
 
   it('allows a school to keep its own code and slug when edited, but not take another school\'s', async () => {

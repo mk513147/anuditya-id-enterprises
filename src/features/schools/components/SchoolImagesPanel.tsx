@@ -3,6 +3,7 @@ import { Check, RotateCcw, Star, Upload, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { AdminCard } from '@/components/admin/AdminPageHeader'
+import { ConfirmDialog } from '@/components/admin/ConfirmDialog'
 import { ErrorState, SkeletonBlock } from '@/components/shared/QueryState'
 import { Button } from '@/components/ui/button'
 import { formatBytes, formatDateTime } from '@/lib/format'
@@ -86,6 +87,7 @@ export function SchoolImagesPanel({ schoolId }: { schoolId: ID }) {
   const setPrimary = useSetPrimaryImage(schoolId)
   const review = useReviewImage(schoolId)
   const [showRejected, setShowRejected] = useState(false)
+  const [rejecting, setRejecting] = useState<SchoolImage | null>(null)
 
   const makePrimary = async (id: ID) => {
     try {
@@ -139,7 +141,7 @@ export function SchoolImagesPanel({ schoolId }: { schoolId: ID }) {
                           <Button type="button" size="sm" className="h-9" disabled={review.isPending} onClick={() => void decide(img, 'approved')} aria-label={`Approve ${img.originalName}`}>
                             <Check aria-hidden /> Approve
                           </Button>
-                          <Button type="button" size="sm" variant="outline" className="h-9" disabled={review.isPending} onClick={() => void decide(img, 'rejected')} aria-label={`Reject ${img.originalName}`}>
+                          <Button type="button" size="sm" variant="outline" className="h-9" disabled={review.isPending} onClick={() => setRejecting(img)} aria-label={`Reject ${img.originalName}`}>
                             <X className="text-destructive" aria-hidden /> Reject
                           </Button>
                         </div>
@@ -201,6 +203,18 @@ export function SchoolImagesPanel({ schoolId }: { schoolId: ID }) {
         <BulkImageUploader schoolId={schoolId} />
         <p className="text-xs text-muted-ink">Images are stored privately and shown here through links that expire after a few minutes.</p>
       </div>
+      <ConfirmDialog
+        open={rejecting !== null}
+        onOpenChange={(o) => !o && setRejecting(null)}
+        title="Reject this image?"
+        description={<><strong className="[overflow-wrap:anywhere]">{rejecting?.originalName}</strong> will not be used for this school. It is kept in the rejected list, where you can still approve it later.</>}
+        confirmLabel="Reject image"
+        destructive
+        loading={review.isPending}
+        onConfirm={() => {
+          if (rejecting) void decide(rejecting, 'rejected').finally(() => setRejecting(null))
+        }}
+      />
     </AdminCard>
   )
 }

@@ -1,5 +1,10 @@
 # Student management (admin)
 
+> **Status (2026-10-30).** This page was written for the in-memory prototype. The app now runs on Supabase in production
+> (demo data only with an explicit opt-in; see the root README). Statements below about in-memory data, the absence of
+> authentication or "production notes, later" are **historical**; the current behaviour is noted inline where it differs.
+> Current security model: [supabase/security.md](supabase/security.md); audit: [audit/final-audit-2026-10-27.md](audit/final-audit-2026-10-27.md).
+
 Routes: `/admin/students` (list) and `/admin/students/:studentId` (record). All data comes from the in-memory mock
 database (`src/services/mock/db.ts`) through the `StudentRepository` contract (`src/services/types.ts`).
 Nothing is persisted: a page refresh resets the prototype, and nothing is written to `localStorage`.
@@ -25,6 +30,9 @@ keys even if a caller sends them. The edit form reuses the public form's field c
 (`StudentCoreFields`, `studentEditSchema`) and the same normalisation (`toStudentFields`). An update is applied in
 one step, so a failed save never leaves a half-edited record, and the dialog keeps what the admin typed.
 
+**Review (now).** Submissions are `pending` until the administrator approves or rejects them (`admin_review_student`;
+rejecting asks for confirmation). There is no review history or reason yet (audit F-12).
+
 **Admission-number rule (assumption).** No uniqueness rule existed anywhere. Assumed domain rule: an admission
 number identifies a student *within a school*. It is enforced only when an admin **changes** the number, and only
 against **non-archived** students of the **same school** (`duplicate_admission_no`). It is deliberately *not*
@@ -36,8 +44,9 @@ records stay editable. **Needs client confirmation.** If they want strict unique
 <school>"* with a note saying so, rather than inventing a per-student link. When Order Management links students
 (e.g. an order-items table), archiving must stay a soft flag so those references never dangle.
 
-**Photos.** The public form's photo is kept as a browser object URL for the session so the detail page can show it.
-It disappears on refresh (like all prototype data). Seeded students have no photo; the UI shows "No photo on file".
+**Photos.** **Now:** photos are stored in the private `student-photos` bucket (random names, max 2 MB, JPEG/PNG) and shown
+through 5-minute signed links. Before upload the browser checks the bytes are a real JPEG/PNG and removes location and
+device metadata (audit F-06, F-07). In demo mode the photo is still only a browser object URL. Seeded students have no photo; the UI shows "No photo on file".
 Photo replacement is not part of this phase.
 
 **Filters, search and pagination.** Search matches name, reference, admission no. and roll no. (case-insensitive,

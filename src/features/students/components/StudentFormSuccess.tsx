@@ -2,6 +2,7 @@ import { motion, useReducedMotion } from 'motion/react'
 import { Check, CheckCircle2, Copy, RotateCcw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { DemoSubmissionNotice } from '@/components/shared/DemoSubmissionNotice'
 import { WhatsAppButton } from '@/components/shared/WhatsAppButton'
 import { Button } from '@/components/ui/button'
 import { copyText } from '@/lib/clipboard'
@@ -75,9 +76,7 @@ export function StudentFormSuccess({ referenceNo, schoolName, onReset }: { refer
           </Button>
         </div>
 
-        <p className="mx-auto max-w-md rounded-xl bg-gold-100 px-4 py-3 text-xs leading-relaxed text-navy-900">
-          <strong>Prototype notice:</strong> this submission is kept in temporary demo memory only. It is not stored permanently and will be cleared when the page is refreshed.
-        </p>
+        <DemoSubmissionNotice className="mx-auto max-w-md" />
       </div>
     </motion.div>
   )

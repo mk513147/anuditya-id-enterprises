@@ -19,6 +19,12 @@ export function createSupabaseDashboardRepository(client: Client | null): Dashbo
         pendingFileReviews: s.files.pendingReview ?? 0,
         awaitingCompletion: s.orders.total - (by.Delivered ?? 0),
         pendingFeedback: s.feedback.pending,
+        unregisteredUploads: {
+          total: Number(s.storage?.unregisteredUploads ?? 0),
+          studentPhotos: s.storage?.byBucket ? Number(s.storage.byBucket['student-photos']) : null,
+          schoolFiles: s.storage?.byBucket ? Number(s.storage.byBucket['school-uploads']) : null,
+          schoolImages: s.storage?.byBucket ? Number(s.storage.byBucket['school-images']) : null,
+        },
       }
     },
 

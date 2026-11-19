@@ -117,8 +117,8 @@ export interface FeedbackListParams {
 
 export interface FeedbackListResult extends PagedResult<Feedback> {
   totalPages: number
-  /** Overall totals, independent of the filters. */
-  counts: { total: number; pending: number; approved: number; rejected: number }
+  /** Overall totals, independent of the filters. null when the totals could not be loaded (the list itself is still complete). */
+  counts: { total: number; pending: number; approved: number; rejected: number } | null
 }
 
 export interface OrderRepository {
@@ -175,8 +175,8 @@ export interface CreatedOrder {
 
 export interface OrderListResult extends PagedResult<AdminOrder> {
   totalPages: number
-  /** Overall totals, independent of the filters. */
-  counts: { total: number; byStatus: Record<OrderStatus, number> }
+  /** Overall totals, independent of the filters. null when the totals could not be loaded (the list itself is still complete). */
+  counts: { total: number; byStatus: Record<OrderStatus, number> } | null
 }
 
 /** A student joined with its school's display fields, so lists never match schools by name. */
@@ -205,8 +205,8 @@ export interface StudentListParams {
 
 export interface StudentListResult extends PagedResult<AdminStudent> {
   totalPages: number
-  /** Overall totals, independent of the filters. pending/approved/rejected count non-archived students. */
-  counts: { active: number; archived: number; pending: number; approved: number; rejected: number }
+  /** Overall totals, independent of the filters. pending/approved/rejected count non-archived students. null when the totals could not be loaded (the list itself is still complete). */
+  counts: { active: number; archived: number; pending: number; approved: number; rejected: number } | null
 }
 
 export interface StudentDetail {
@@ -323,8 +323,8 @@ export interface FileListParams {
 
 export interface FileListResult extends PagedResult<AdminFile> {
   totalPages: number
-  /** Overall totals, independent of the filters. */
-  counts: { total: number; totalBytes: number; byType: Record<UploadedFileType, number>; byReview: Record<FileReviewStatus, number> }
+  /** Overall totals, independent of the filters. null when the totals could not be loaded (the list itself is still complete). */
+  counts: { total: number; totalBytes: number; byType: Record<UploadedFileType, number>; byReview: Record<FileReviewStatus, number> } | null
 }
 
 export interface SchoolListParams {
@@ -400,6 +400,12 @@ export interface DashboardCounts {
   awaitingCompletion: number
   /** Feedback waiting for moderation. */
   pendingFeedback: number
+  /**
+   * Uploads older than an hour that no record references (failed or abandoned submissions), per private bucket. Counted
+   * only, never deleted automatically. A bucket is null when the database does not report it yet (before migration
+   * 20261020090001 only photos + files were counted, as one total). null in demo mode (nothing is stored).
+   */
+  unregisteredUploads: { total: number; studentPhotos: number | null; schoolFiles: number | null; schoolImages: number | null } | null
 }
 
 /** Only what the dashboard card shows; contact details are not loaded for it. */

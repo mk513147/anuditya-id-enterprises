@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { jpegFile, pngFile } from '@/test/imageFixtures'
 import { isRepositoryError, RepositoryError } from '../errors'
 import { createFakeClient, type RecordedCall, type Responder } from './fakeClient'
 import { createSupabaseRepositories } from './index'
@@ -161,10 +162,57 @@ describe('public operations use only the intended database functions', () => {
     expect(calls[0]).toMatchObject({ kind: 'rpc', target: 'submit_feedback', args: { p_name: 'A', p_organization: null, p_rating: 5, p_message: 'Very good work' } })
     expect(isRepositoryError(await rejection(repos.feedbackRepository.submit({ name: 'A', rating: 9 as never, message: 'x' })), 'invalid_input')).toBe(true)
   })
+
+  it('feedback: the attempt id is sent so a retry is answered with the original row (F-24); a malformed id is never sent', async () => {
+    const { repos, calls } = setup(() => ({ data: [{ id: UUID, status: 'pending' }] }))
+    await repos.feedbackRepository.submit({ name: 'A', rating: 5, message: 'Very good work', requestId: UUID2 })
+    await repos.feedbackRepository.submit({ name: 'A', rating: 5, message: 'Very good work', requestId: 'not-a-uuid' })
+    await repos.feedbackRepository.submit({ name: 'A', rating: 5, message: 'Very good work' })
+    expect(calls.map((c) => (c.args as { p_request_id: unknown }).p_request_id)).toEqual([UUID2, null, null])
+  })
+})
+
+describe('school link names (F-14)', () => {
+  it('a link name reserved for another school gives a clear duplicate_slug error, without guessing from other schools', async () => {
+    const { repos, calls } = setup(() => ({ error: { code: '23505', message: 'slug_reserved' } }))
+    const input = { name: 'Some School', slug: 'old-link', code: 'SOM-001', contactPerson: 'Asha', phone: '9000000001', email: '', address: '' }
+    const e = await rejection(repos.schoolRepository.update(UUID, input))
+    expect(isRepositoryError(e, 'duplicate_slug')).toBe(true)
+    expect(String((e as Error).message)).toMatch(/used by another school before/)
+    expect(calls).toHaveLength(1) // no extra lookup of other schools for this case
+  })
+})
+
+describe('admin lists keep their rows when the totals fail (F-21)', () => {
+  // Rows are not inspected here; an empty, successful page is enough to show the list itself survived.
+  const lists = [
+    ['students', (r: ReturnType<typeof createSupabaseRepositories>) => r.studentRepository.list({})],
+    ['orders', (r: ReturnType<typeof createSupabaseRepositories>) => r.orderRepository.list({})],
+    ['files', (r: ReturnType<typeof createSupabaseRepositories>) => r.fileRepository.list({})],
+    ['feedback', (r: ReturnType<typeof createSupabaseRepositories>) => r.feedbackRepository.list({})],
+  ] as const
+
+  it.each(lists)('%s: list succeeds, summary fails → the list is returned and the totals are null (not invented)', async (_n, run) => {
+    const { repos } = setup((c) => (c.kind === 'rpc' ? { error: { code: '', message: 'TypeError: Failed to fetch' } } : { data: [], count: 0 }))
+    const r = await run(repos)
+    expect(r.items).toEqual([])
+    expect(r.total).toBe(0)
+    expect(r.counts).toBeNull()
+  })
+
+  it.each(lists)('%s: list fails, summary succeeds → the request fails (no empty list shown as if it were real)', async (_n, run) => {
+    const { repos } = setup((c) => (c.kind === 'rpc' ? { data: SUMMARY } : { error: { code: '42501', message: 'permission denied' } }))
+    expect(isRepositoryError(await rejection(run(repos)), 'permission_denied')).toBe(true)
+  })
+
+  it.each(lists)('%s: both succeed → totals come from the summary', async (_n, run) => {
+    const { repos } = setup((c) => (c.kind === 'rpc' ? { data: SUMMARY } : { data: [], count: 0 }))
+    expect((await run(repos)).counts).not.toBeNull()
+  })
 })
 
 describe('student submission and photo storage', () => {
-  const photo = new File([new Uint8Array([1, 2, 3])], 'my child.JPG', { type: 'image/jpeg' })
+  const photo = new File([jpegFile([1, 2, 3]) as BlobPart], 'my child.JPG', { type: 'image/jpeg' })
   const submission = {
     schoolId: UUID2, name: 'Test Student', fatherName: 'F', motherName: 'M', dob: '2012-01-01', className: 'Class 6', section: 'A', rollNo: '1',
     admissionNo: 'ADM-1', address: '1 Sample Road, Demo Town', mobile: '9000000001', photo,
@@ -183,6 +231,53 @@ describe('student submission and photo storage', () => {
     expect(rpc).toMatchObject({ kind: 'rpc', target: 'submit_student' })
     expect((rpc.args as Record<string, unknown>).p_photo_path).toBe(path)
     expect(Object.keys(rpc.args as object)).not.toContain('p_approval_status') // the browser cannot choose the review state
+  })
+
+  it('refuses a photo whose bytes are not a JPEG/PNG before anything is uploaded; the stored type comes from the bytes (regression)', async () => {
+    const { repos, calls } = setup((c) => (c.kind === 'rpc' ? { data: [{ reference_no: 'ANU-2026-00009', submitted_at: 'now', school_name: 'S' }] } : undefined))
+    for (const fake of [new File(['<svg onload=alert(1)>'], 'cat.jpg', { type: 'image/jpeg' }), new File([new Uint8Array([1, 2, 3])], 'p.png', { type: 'image/png' })]) {
+      const e = await rejection(repos.studentRepository.submit({ ...submission, photo: fake }))
+      expect(isRepositoryError(e, 'invalid_input') && !!e.fieldErrors?.photo, fake.name).toBe(true)
+    }
+    expect(calls).toHaveLength(0)
+    // A real PNG named .jpg is stored as PNG (the extension and type never disagree with the content).
+    const png = new File([pngFile([1]) as BlobPart], 'photo.jpg', { type: 'image/jpeg' })
+    await repos.studentRepository.submit({ ...submission, photo: png })
+    const up = calls.find((c) => c.kind === 'upload')!.args as { path: string; options: { contentType: string } }
+    expect([up.path.slice(-4), up.options.contentType]).toEqual(['.png', 'image/png'])
+  })
+
+  it('a retry after a lost response reuses the uploaded photo, so the database can answer with the original record (F-24)', async () => {
+    let n = 0
+    const { repos, calls } = setup((c) => {
+      if (c.kind !== 'rpc') return undefined
+      n += 1
+      return n === 1 ? { error: { code: '', message: 'TypeError: Failed to fetch' } } : { data: [{ reference_no: 'ANU-2026-00009', submitted_at: 'now', school_name: 'S' }] }
+    })
+    const file = new File([jpegFile([9]) as BlobPart], 'p.jpg', { type: 'image/jpeg' })
+    expect(isRepositoryError(await rejection(repos.studentRepository.submit({ ...submission, photo: file })), 'network')).toBe(true)
+    expect((await repos.studentRepository.submit({ ...submission, photo: file })).referenceNo).toBe('ANU-2026-00009')
+    expect(calls.filter((c) => c.kind === 'upload')).toHaveLength(1) // one object, not two
+    const paths = calls.filter((c) => c.kind === 'rpc').map((c) => (c.args as { p_photo_path: string }).p_photo_path)
+    expect(paths[0]).toBe(paths[1])
+    // After success the next submission with that file starts fresh.
+    await repos.studentRepository.submit({ ...submission, photo: file })
+    expect(calls.filter((c) => c.kind === 'upload')).toHaveLength(2)
+  })
+
+  it('a photo the database refuses for these details is not presented again on the next try', async () => {
+    let n = 0
+    const { repos, calls } = setup((c) => {
+      if (c.kind !== 'rpc') return undefined
+      n += 1
+      return n === 1 ? { error: { code: '22023', message: 'invalid_photo' } } : { data: [{ reference_no: 'ANU-2026-00010', submitted_at: 'now', school_name: 'S' }] }
+    })
+    const file = new File([jpegFile([7]) as BlobPart], 'p.jpg', { type: 'image/jpeg' })
+    await rejection(repos.studentRepository.submit({ ...submission, photo: file }))
+    await repos.studentRepository.submit({ ...submission, photo: file })
+    const paths = calls.filter((c) => c.kind === 'upload').map((c) => (c.args as { path: string }).path)
+    expect(paths).toHaveLength(2)
+    expect(paths[0]).not.toBe(paths[1])
   })
 
   it('a failed upload stops before anything is submitted', async () => {
@@ -246,17 +341,61 @@ describe('admin lists: explicit columns, filters and pagination', () => {
     expect(isRepositoryError(await rejection(repos.studentRepository.review('', 'approved')), 'invalid_id')).toBe(true)
   })
 
+  // A fake PostgREST: `total` matching rows, pages capped at `maxRows` (the hosted max_rows), exact count on request.
+  const exportServer = (total: number, maxRows = 1000, { failAt, countOn = true }: { failAt?: number; countOn?: boolean } = {}) => (c: RecordedCall) => {
+    const [from, to] = opArgs(c, 'range')[0] as [number, number]
+    if (failAt !== undefined && from >= failAt) return { error: { code: '', message: 'TypeError: Failed to fetch' } }
+    const end = Math.min(to + 1, from + maxRows, total)
+    const data = Array.from({ length: Math.max(0, end - from) }, (_, i) => ({ ...STUDENT_ROW, id: `00000000-0000-4000-8000-${String(from + i).padStart(12, '0')}` }))
+    return { data, count: countOn && opArgs(c, 'select')[0][1] ? total : null }
+  }
+
   it('students: export pages through every match up to the cap, without the page filter', async () => {
-    let served = 0
-    const { repos, calls } = setup(() => {
-      const n = Math.min(1000, 2500 - served)
-      served += n
-      return { data: Array.from({ length: n }, () => STUDENT_ROW) }
-    })
+    const { repos, calls } = setup(exportServer(2500))
     const r = await repos.studentRepository.exportRows({ page: 3, pageSize: 10 })
     expect(r.rows).toHaveLength(2500)
     expect(r.truncated).toBe(false)
     expect(calls.map((c) => opArgs(c, 'range')[0])).toEqual([[0, 999], [1000, 1999], [2000, 2999]])
+    expect(opArgs(calls[0], 'select')[0][1]).toEqual({ count: 'exact' }) // the exact count is asked for once
+  })
+
+  it('students: a server page limit below 1000 never truncates the export silently (F-20 regression)', async () => {
+    // Hosted max_rows = 300: every page is "short". The old loop stopped after the first page with truncated:false.
+    const r = await setup(exportServer(1234, 300)).repos.studentRepository.exportRows({})
+    expect(r.rows).toHaveLength(1234)
+    expect(new Set(r.rows.map((x) => x.id)).size).toBe(1234)
+    expect(r.truncated).toBe(false)
+    // Same without an exact count: it keeps going until an empty page.
+    const noCount = setup(exportServer(700, 300, { countOn: false }))
+    const r2 = await noCount.repos.studentRepository.exportRows({})
+    expect(r2.rows).toHaveLength(700)
+    expect(noCount.calls.map((c) => opArgs(c, 'range')[0][0])).toEqual([0, 300, 600, 700])
+  })
+
+  it('students: exact page boundaries and empty results', async () => {
+    const exact = setup(exportServer(2000))
+    expect((await exact.repos.studentRepository.exportRows({})).rows).toHaveLength(2000)
+    expect(exact.calls).toHaveLength(2) // the count says it is complete: no extra request
+    const none = setup(exportServer(0))
+    expect(await none.repos.studentRepository.exportRows({})).toEqual({ rows: [], truncated: false })
+    expect(none.calls).toHaveLength(1)
+  })
+
+  it('students: the 5000-row cap is reported, never hidden, whatever the page size', async () => {
+    for (const maxRows of [1000, 400]) {
+      const r = await setup(exportServer(7000, maxRows)).repos.studentRepository.exportRows({})
+      expect(r.rows).toHaveLength(5000)
+      expect(r.truncated).toBe(true)
+    }
+    const atCap = await setup(exportServer(5000)).repos.studentRepository.exportRows({})
+    expect([atCap.rows.length, atCap.truncated]).toEqual([5000, false])
+    const oneOver = await setup(exportServer(5001, 300)).repos.studentRepository.exportRows({})
+    expect([oneOver.rows.length, oneOver.truncated]).toEqual([5000, true])
+  })
+
+  it('students: an error on a later page fails the export instead of returning part of it', async () => {
+    const e = await rejection(setup(exportServer(2500, 1000, { failAt: 1000 })).repos.studentRepository.exportRows({}))
+    expect(isRepositoryError(e, 'network')).toBe(true)
   })
 
   it('students: an archived/approval update maps a duplicate admission number', async () => {
@@ -273,7 +412,7 @@ describe('admin lists: explicit columns, filters and pagination', () => {
     expect(opArgs(q, 'gte')).toContainEqual(['order_date', '2026-10-01'])
     expect(opArgs(q, 'or')[0][0]).toContain('customer_name.ilike."%job 2026%"')
     expect(opArgs(q, 'or')[0][0]).toContain('order_no.ilike."%JOB-2026%"')
-    expect(r.counts.byStatus.Printing).toBe(1)
+    expect(r.counts!.byStatus.Printing).toBe(1)
   })
 
   it('orders: create and rotate go through the administrator functions and return the code once', async () => {
@@ -407,7 +546,7 @@ describe('files: school data submissions in private storage', () => {
     expect(opArgs(q, 'select')[0][0]).toContain('review_status')
     expect(opArgs(q, 'eq')).toContainEqual(['review_status', 'pending'])
     expect(opArgs(q, 'or')[0][0]).toContain('contact_person.ilike')
-    expect(r.counts.byReview).toEqual(SUMMARY.files.byReview)
+    expect(r.counts!.byReview).toEqual(SUMMARY.files.byReview)
     expect(isRepositoryError(await rejection(repos.fileRepository.list({ reviewStatus: 'maybe' as never })), 'invalid_filter')).toBe(true)
   })
 
@@ -463,8 +602,15 @@ describe('dashboard', () => {
     const { repos, calls } = setup(() => ({ data: SUMMARY }))
     expect(await repos.dashboardRepository.getCounts()).toEqual({
       totalSchools: 5, activeSchools: 4, totalStudents: 18, pendingStudentReviews: 3, pendingOrders: 3, uploadedFiles: 4, pendingFileReviews: 2, awaitingCompletion: 8, pendingFeedback: 2,
+      unregisteredUploads: { total: 0, studentPhotos: null, schoolFiles: null, schoolImages: null }, // an older database reports the total only
     })
     expect(calls.map((c) => c.target)).toEqual(['admin_summary'])
+  })
+
+  it('reports unregistered uploads per bucket, including school images (F-08)', async () => {
+    const storage = { unregisteredUploads: 6, byBucket: { 'student-photos': 1, 'school-uploads': 2, 'school-images': 3 } }
+    const { repos } = setup(() => ({ data: { ...SUMMARY, storage } }))
+    expect((await repos.dashboardRepository.getCounts()).unregisteredUploads).toEqual({ total: 6, studentPhotos: 1, schoolFiles: 2, schoolImages: 3 })
   })
 
   it('each widget fails on its own', async () => {

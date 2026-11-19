@@ -1,7 +1,7 @@
 # School data file submissions
 
 Public page: **/file-upload** ("Submit School Data File"). Administrator: **/admin/files** (list, filters, review dialog).
-Migration: `supabase/migrations/20261013090001_school_file_submissions.sql` (**not applied to any hosted project yet**).
+Migration: `supabase/migrations/20261013090001_school_file_submissions.sql` (recorded as applied in the linked project's migration history, per a read-only `migration list` on 2026-10-27).
 
 ## Form fields
 

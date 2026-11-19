@@ -1,0 +1,28 @@
+# Netlify response headers (copied to the site root at build time). Review after the first deploy:
+# https://docs.netlify.com/routing/headers/
+#
+# The Content-Security-Policy is REPORT-ONLY for now: browsers log violations in the console but block nothing.
+# Once the site (including both Excel exports and the photo ZIP export) has been checked with no violations,
+# rename the header to Content-Security-Policy to enforce it. Admin-entered ad/service images may use any https host,
+# hence img-src https:.
+
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://*.supabase.co wss://*.supabase.co; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'
+
+# Hashed build output never changes under the same name.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/index.html
+  Cache-Control: no-cache
+
+/admin/*
+  X-Robots-Tag: noindex, nofollow
+
+/login
+  X-Robots-Tag: noindex, nofollow

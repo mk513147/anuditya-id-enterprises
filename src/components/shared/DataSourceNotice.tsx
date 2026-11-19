@@ -1,6 +1,11 @@
 import { AlertTriangle } from 'lucide-react'
 import { SUPABASE_CONFIG_MESSAGES } from '@/lib/supabaseConfig'
-import { dataSource, dataSourceProblem } from '@/services'
+import { dataSource, dataSourceProblem, demoDataRefused } from '@/services'
+
+if (demoDataRefused) {
+  // Only the setting names are printed. The site runs on live data (or reports that it cannot connect).
+  console.error('[config] VITE_DATA_SOURCE=mock was ignored: a production build uses demo data only with VITE_ALLOW_DEMO_IN_PRODUCTION=true.')
+}
 
 if (dataSourceProblem) {
   // A deployment mistake, reported once. Only the problem name is printed, never the configured values.

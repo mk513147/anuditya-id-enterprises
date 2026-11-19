@@ -35,7 +35,7 @@ Provisioning needs the **16** migrations in `supabase/migrations/`, applied by a
 Verify (read-only), either of:
 
 - SQL editor: `select version from supabase_migrations.schema_migrations order by version;` (exactly the 16 rows above; none missing, none extra). `01_preflight_read_only.sql` runs this comparison for you (rows 1 and 2).
-- CLI: `npx supabase migration list --linked` (read-only against the linked project): both columns show all 16.
+- CLI: `npx supabase migration list --linked` (read-only against the linked project): both columns show all 21.
 
 Only the set of versions and their order can be compared; the history table does not record apply order beyond the version. If the history table does not exist, `01` reports INCONCLUSIVE: check Dashboard, Database, Migrations by hand.
 
@@ -92,7 +92,7 @@ Fill in the UID and email (first CTE) and run after step 2. One row per check, e
 
 ## Prerequisites
 
-1. The 16 migrations applied (above) by a separately approved step.
+1. The 21 migrations applied (above) by a separately approved step.
 2. `supabase/verification/verify-public-api.mjs` and the privilege queries in `docs/supabase/testing.md` run against the hosted project with no anonymous access found. **Do not create the administrator before that.** (That script tests the *anonymous* surface only. It says nothing about whether Dashboard user creation works.)
 
 ## Steps (you perform these; nothing here touches the hosted project)

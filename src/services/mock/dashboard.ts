@@ -17,6 +17,7 @@ export const mockDashboardRepository: DashboardRepository = {
       pendingFileReviews: files.filter((f) => f.reviewStatus === 'pending').length,
       awaitingCompletion: orders.filter((o) => o.status !== 'Delivered').length,
       pendingFeedback: feedback.filter((f) => f.status === 'pending').length,
+      unregisteredUploads: null, // demo mode stores no files
     }
   },
 

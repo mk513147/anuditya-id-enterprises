@@ -19,8 +19,15 @@ const clean = (input: SchoolInput): SchoolInput => ({
 })
 
 /** Enforces uniqueness the way a database UNIQUE constraint would. `exceptId` skips the school being edited. */
+/** Link names a school gave up, reserved for it forever (as school_slug_history does in the database; F-14). */
+const retiredSlugs = new Map<string, string>()
+
 function assertUnique(input: SchoolInput, exceptId?: string) {
   const others = db.schools.filter((s) => s.id !== exceptId)
+  const owner = retiredSlugs.get(input.slug.toLowerCase())
+  if (owner && owner !== exceptId) {
+    throw new RepositoryError('duplicate_slug', `The link name "${input.slug}" was used by another school before. Links to it may already be shared with parents, so it cannot be reused.`, nextFreeSlug(input.slug, [...others.map((s) => s.slug), ...retiredSlugs.keys()]))
+  }
   if (others.some((s) => s.code.toLowerCase() === input.code.toLowerCase())) {
     throw new RepositoryError('duplicate_code', `School code ${input.code} is already used by another school.`)
   }
@@ -55,12 +62,12 @@ async function storeImage(
     schoolId,
     originalName: file.name,
     mimeType: check.type.mime,
-    sizeBytes: file.size,
+    sizeBytes: check.data.size,
     altText: opts.altText?.trim() || undefined,
     isPrimary: !isPublic && !mine.some((i) => i.isPrimary),
     displayOrder: Math.max(-1, ...mine.map((i) => i.displayOrder)) + 1,
     createdAt: new Date().toISOString(),
-    url: typeof URL.createObjectURL === 'function' ? URL.createObjectURL(file) : '',
+    url: typeof URL.createObjectURL === 'function' ? URL.createObjectURL(check.data) : '',
     reviewStatus: isPublic ? ('pending' as const) : ('approved' as const),
     source: opts.source,
     submission: opts.submission,
@@ -109,7 +116,9 @@ export const mockSchoolRepository: SchoolRepository = {
 
   async resolveBySlug(slug) {
     await delay(300)
-    const school = db.schools.find((s) => s.slug.toLowerCase() === slug.toLowerCase())
+    const wanted = slug.toLowerCase()
+    // An old link name leads only to the school that used it (never to another school).
+    const school = db.schools.find((s) => s.slug.toLowerCase() === wanted) ?? db.schools.find((s) => s.id === retiredSlugs.get(wanted))
     if (!school) return { status: 'not_found' }
     return school.isActive ? { status: 'active', school: { id: school.id, name: school.name, slug: school.slug } } : { status: 'inactive' }
   },
@@ -129,6 +138,8 @@ export const mockSchoolRepository: SchoolRepository = {
     const school = find(id)
     const data = clean(input)
     assertUnique(data, id)
+    if (school.slug.toLowerCase() !== data.slug.toLowerCase()) retiredSlugs.set(school.slug.toLowerCase(), id)
+    retiredSlugs.delete(data.slug.toLowerCase()) // taking an old name back makes it current again
     Object.assign(school, data, { updatedAt: new Date().toISOString() })
     // Keep denormalised display names on this school's orders in step.
     db.orders.filter((o) => o.schoolId === id).forEach((o) => (o.customer = school.name))

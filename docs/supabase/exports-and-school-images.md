@@ -29,7 +29,7 @@ A ZIP `students_export_<date>.zip` with `students.xlsx` (the student columns plu
 
 ## School images (School page → "School images")
 
-Migration `20261014090001_school_images.sql` (**not applied to any hosted project yet**).
+Migration `20261014090001_school_images.sql` (recorded as applied in the linked project's migration history, per a read-only `migration list` on 2026-10-27).
 
 - Bucket `school-images`: private, JPEG / PNG / WebP, 5 MB. SVG is not accepted anywhere.
 - Upload path `schools/<school id>/<random uuid>.<ext>`, `upsert: false` (never overwrites). Only the administrator may
@@ -48,7 +48,7 @@ Migration `20261014090001_school_images.sql` (**not applied to any hosted projec
 
 ## Public submissions ("File Upload" page → "Submit School Images")
 
-Migration `20261015090001_public_school_image_submissions.sql` (**not applied to any hosted project yet**).
+Migration `20261015090001_public_school_image_submissions.sql` (recorded as applied in the linked project's migration history, per a read-only `migration list` on 2026-10-27).
 
 - One system: the same `school-images` bucket, `school_images` table, browser checks (`inspectImage`), batch queue
   (`ImageQueue`, `runBatch`) and duplicate rule (unique school + SHA-256) as the administrator uploader. A public image and
@@ -57,7 +57,7 @@ Migration `20261015090001_public_school_image_submissions.sql` (**not applied to
   optional note (500 characters) and up to 20 images. Each image gets its own outcome: submitted / already present / not
   accepted / failed (retry sends only the failed ones). The form is cleared only when nothing failed.
 - Visitors never call an `admin_*` function. They can: ask `school_image_already_present(school, sha256)` (skips the upload
-  of an image the school already has; it only confirms an image the caller already holds byte for byte), upload to
+  of an image the school already has; it answers only for a checksum the caller supplies), upload to
   `submissions/<active school id>/<sha256>.<jpg|png|webp>` (INSERT only, no read, list, overwrite or delete), and call
   `submit_school_image`, which re-checks the active school, the fields, that the path is exactly the checksum name, that
   the object exists with a matching type and size ≤ 5 MB, and the duplicate rule. The record is always `pending`,
@@ -67,6 +67,12 @@ Migration `20261015090001_public_school_image_submissions.sql` (**not applied to
 - The administrator sees "Awaiting review" (thumbnail, submitter, note, Approve / Reject) on the school page, a banner on
   the Schools list, and a collapsible "rejected" list. Only approved images can be made primary (enforced by a check
   constraint and by `admin_set_primary_school_image`); the primary image cannot be rejected.
+- **Known limitation (audit 2026-10-27, finding M-3):** the SHA-256 and the stored file type are declared by the
+  browser; the database never hashes or sniffs the bytes (Postgres cannot read Storage objects). A direct API caller can
+  therefore store other bytes under a known image's checksum name ("squatting"): a later genuine submission of that image
+  then registers the squatted object, or is told the image is "already present". The administrator still reviews every
+  public image before use. A proper fix needs server-side hashing (an Edge Function with the service role) and is not
+  implemented. Rejected images also keep their (school, checksum) slot.
 - Not implemented: removing rejected objects or objects that were uploaded but never registered (a visitor who closed the
   page mid-upload). They stay private and unused; a cleanup job would need the service role and is out of scope.
 

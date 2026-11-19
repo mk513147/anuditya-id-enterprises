@@ -2,8 +2,8 @@ import type { FeedbackStatus } from '@/types'
 import { RepositoryError } from '../errors'
 import type { FeedbackRepository } from '../types'
 import { FEEDBACK_COLUMNS, toFeedback, type FeedbackRow } from './rows'
-import { fetchSummary } from './summary'
-import { fetchPage, guarded, ilikeAny, requireClient, requireId, searchTerm, unwrap, type Client } from './shared'
+import { fetchSummaryOrNull } from './summary'
+import { fetchPage, guarded, ilikeAny, isUuid, requireClient, requireId, searchTerm, unwrap, type Client } from './shared'
 
 const STATUSES: FeedbackStatus[] = ['pending', 'approved', 'rejected']
 const isStatus = (v: unknown): v is FeedbackStatus => typeof v === 'string' && (STATUSES as string[]).includes(v)
@@ -32,7 +32,7 @@ export function createSupabaseFeedbackRepository(client: Client | null): Feedbac
       // Stored as pending by the database itself; nothing the browser sends can publish it.
       const rows = unwrap(
         await guarded(() =>
-          Promise.resolve(c.rpc('submit_feedback', { p_name: name, p_organization: input.organization?.trim() || null, p_rating: input.rating, p_message: message })),
+          Promise.resolve(c.rpc('submit_feedback', { p_name: name, p_organization: input.organization?.trim() || null, p_rating: input.rating, p_message: message, p_request_id: input.requestId && isUuid(input.requestId) ? input.requestId : null })),
         ),
       ) as { id: string; status: string }[]
       if (!rows[0]) throw new RepositoryError('unknown', 'Your feedback could not be confirmed. Please try again.')
@@ -52,8 +52,8 @@ export function createSupabaseFeedbackRepository(client: Client | null): Feedbac
         // The moderation queue: what needs a decision first (enum order pending, approved, rejected), then newest.
         return q.order('status').order('created_at', { ascending: false }).order('id')
       }
-      const [result, summary] = await Promise.all([fetchPage<FeedbackRow>((f, t) => query().range(f, t), page, pageSize), fetchSummary(c)])
-      return { ...result, items: result.items.map(toFeedback), counts: summary.feedback }
+      const [result, summary] = await Promise.all([fetchPage<FeedbackRow>((f, t) => query().range(f, t), page, pageSize), fetchSummaryOrNull(c)])
+      return { ...result, items: result.items.map(toFeedback), counts: summary?.feedback ?? null }
     },
 
     async getDetail(id) {

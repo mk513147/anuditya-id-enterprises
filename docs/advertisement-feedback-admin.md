@@ -1,5 +1,10 @@
 # Admin advertisements and feedback moderation
 
+> **Status (2026-10-30).** This page was written for the in-memory prototype. The app now runs on Supabase in production
+> (demo data only with an explicit opt-in; see the root README). Statements below about in-memory data, the absence of
+> authentication or "production notes, later" are **historical**; the current behaviour is noted inline where it differs.
+> Current security model: [supabase/security.md](supabase/security.md); audit: [audit/final-audit-2026-10-27.md](audit/final-audit-2026-10-27.md).
+
 Routes: `/admin/advertisements` and `/admin/feedback`. Details, previews and forms open in dialogs.
 
 ## One store, no copies

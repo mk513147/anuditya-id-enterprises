@@ -27,7 +27,7 @@ export function StatCard({ label, value, hint, icon, tone = 'blue', to, loading 
       <span className="min-w-0">
         <span className="block text-sm font-medium text-muted-ink">{label}</span>
         <span className="block font-display text-3xl font-extrabold leading-tight text-navy-900" data-testid={`stat-${label}`}>
-          {value}
+          {value ?? <span title="Not available right now" aria-label="not available">—</span>}
         </span>
         {hint && <span className="block text-xs text-muted-ink">{hint}</span>}
       </span>

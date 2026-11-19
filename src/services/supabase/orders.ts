@@ -6,7 +6,7 @@ import { RepositoryError } from '../errors'
 import type { OrderRepository } from '../types'
 import { parseInput } from '../validate'
 import { ORDER_WITH_SCHOOL, toAdminOrder, type OrderRow } from './rows'
-import { fetchSummary } from './summary'
+import { fetchSummaryOrNull } from './summary'
 import { fetchPage, guarded, ilikeAny, requireClient, requireId, searchTerm, unwrap, type Client } from './shared'
 
 const isOrderStatus = (v: unknown): v is OrderStatus => typeof v === 'string' && (ORDER_STATUSES as readonly string[]).includes(v)
@@ -95,8 +95,8 @@ export function createSupabaseOrderRepository(client: Client | null): OrderRepos
         if (term) q = q.or(ilikeAny(['order_no', 'customer_name'], term) + (ref && ref !== term ? `,${ilikeAny(['order_no'], ref)}` : ''))
         return q.order('order_date', { ascending: false }).order('order_no', { ascending: false })
       }
-      const [result, summary] = await Promise.all([fetchPage<OrderRow>((f, t) => query().range(f, t), page, pageSize), fetchSummary(c)])
-      return { ...result, items: result.items.map(toAdminOrder), counts: { total: summary.orders.total, byStatus: summary.orders.byStatus } }
+      const [result, summary] = await Promise.all([fetchPage<OrderRow>((f, t) => query().range(f, t), page, pageSize), fetchSummaryOrNull(c)])
+      return { ...result, items: result.items.map(toAdminOrder), counts: summary && { total: summary.orders.total, byStatus: summary.orders.byStatus } }
     },
 
     async getDetail(id) {

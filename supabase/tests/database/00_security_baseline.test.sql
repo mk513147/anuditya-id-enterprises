@@ -16,7 +16,7 @@ select is(
 
 select is(
   (select count(*) from pg_tables where schemaname = 'public')::int,
-  11, 'exactly the eleven expected tables exist (a new table must be reviewed and added to this test)');
+  12, 'exactly the twelve expected tables exist (a new table must be reviewed and added to this test; 12th: school_slug_history, admin-read only)');
 
 -- Anonymous role: no direct table or column access at all -------------------------------------------------------------
 select is(

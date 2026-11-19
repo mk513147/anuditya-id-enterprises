@@ -191,7 +191,10 @@ export class AuthController {
     try {
       const role = await this.backend.fetchRole(userId)
       if (run !== this.roleRun || this.userId !== userId) return // a newer check or a different user superseded this answer
+      const wasAdmin = this.snapshot.roleStatus === 'admin'
       this.set({ roleStatus: role === 'admin' ? 'admin' : 'not-admin' })
+      // The role was withdrawn while signed in: drop every cached admin record, as on sign-out.
+      if (wasAdmin && role !== 'admin') this.hooks.onSignedOut?.()
     } catch {
       if (run !== this.roleRun || this.userId !== userId) return
       // A failed background re-check of a verified administrator keeps the panel open (the database still enforces

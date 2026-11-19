@@ -1,6 +1,8 @@
 # Database security tests
 
-Eleven pgTAP-style test files in `supabase/tests/database/` with 452 assertions in total (28 + 28 + 37 + 51 + 52 + 38 + 42 + 42 + 47 + 41 + 46).
+Sixteen pgTAP-style test files in `supabase/tests/database/` with 514 assertions in total (28 + 28 + 37 + 51 + 52 + 38 + 42 + 42 + 47 + 41 + 46 + 9 + 17 + 16 + 12 + 8).
+`12_idempotent_submissions`, `13_rpc_hardening`, `14_school_slug_history` and `15_orphan_upload_counts` cover migrations 18–21 (audit findings F-24, F-22, F-14, F-08). The emulator has a single connection, so lock behaviour is checked by declared lock modes and outcomes, not by real concurrent sessions.
+`11_reference_numbers.test.sql` covers migration 17 (reference numbers past their padding width, including three anonymous submissions across #99999 → #100001).
 `10_public_school_image_submissions.test.sql` covers migration 16 (public school-image submissions: the insert-only `submissions/` storage policy, `submit_school_image`, the duplicate rule shared with administrator uploads, review, primary only when approved).
 `09_school_images.test.sql` covers migration 15 (school images). Run them all with
 `node supabase/verification/emulator/run-db-tests.mjs` after `npm install --no-save @electric-sql/pglite` (or set `PGLITE_ROOT`).
@@ -46,7 +48,7 @@ all seven test files were executed in an in-memory PostgreSQL emulator (PGlite) 
   and `storage.buckets`/`storage.objects` with RLS on;
 - supplies a tiny pgTAP-compatible set of functions (`plan`, `ok`, `is`, `isnt`, `throws_ok`, `lives_ok`, `is_empty`, `finish`).
 
-Results of the latest local emulator run: all 16 migrations apply in order, `seed.sql` loads, **452 assertions pass, 0 fail**.
+Results of the latest local emulator run (2026-10-30): all 21 migrations apply in order, `seed.sql` loads, **514 assertions pass, 0 fail**.
 **Mutation check:** seven deliberate weakenings (anon `SELECT` on students, RLS disabled on orders, anon execute on an admin
 function, tracking that ignores the code, public bucket, an anon storage policy, update grant on the approval column) were
 each caught by at least one test.

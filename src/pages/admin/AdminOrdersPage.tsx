@@ -22,7 +22,7 @@ export function AdminOrdersPage() {
   const { filters, update, clear, hasActiveFilters } = useOrderFilters()
   const { data, isPending, isError, error, isFetching, refetch } = useAdminOrders(toOrderListParams(filters, PAGE_SIZE))
   const [creating, setCreating] = useState(false)
-  const stats = data ? orderStatGroups(data.counts) : undefined
+  const stats = data?.counts ? orderStatGroups(data.counts) : undefined
 
   return (
     <>

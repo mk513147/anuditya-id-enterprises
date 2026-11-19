@@ -25,7 +25,7 @@ export function AdminFilesPage() {
   const { data, error, isPending, isError, isFetching, refetch } = useAdminFiles(toFileListParams(filters, PAGE_SIZE))
   const { data: schools = [] } = useSchools({})
   const [openId, setOpenId] = useState<string | null>(null)
-  const stats = data ? fileStatGroups(data.counts) : undefined
+  const stats = data?.counts ? fileStatGroups(data.counts) : undefined
   const columns = fileColumns((f) => setOpenId(f.id))
 
   return (

@@ -13,6 +13,7 @@ import { formatDate } from '@/lib/format'
 import { dataSource } from '@/services'
 import { describeError } from '@/services/errors'
 import type { Order } from '@/types'
+import type { DashboardCounts } from '@/services/types'
 
 const orderColumns: Column<Order>[] = [
   { key: 'no', header: 'Order', cell: (o) => <span className="font-mono text-[13px]">{o.orderNo}</span>, className: 'whitespace-nowrap' },
@@ -24,6 +25,22 @@ const orderColumns: Column<Order>[] = [
 ]
 
 /** Each section loads on its own: a failure shows that section's error and retry, the rest of the dashboard still works. */
+/** Uploads that no record uses (counted by the database; nothing is deleted automatically). */
+export function UnregisteredUploadsNotice({ counts }: { counts: NonNullable<DashboardCounts['unregisteredUploads']> }) {
+  const parts = [
+    counts.studentPhotos !== null && `${counts.studentPhotos} student photo${counts.studentPhotos === 1 ? '' : 's'}`,
+    counts.schoolFiles !== null && `${counts.schoolFiles} school file${counts.schoolFiles === 1 ? '' : 's'}`,
+    counts.schoolImages !== null && `${counts.schoolImages} school image${counts.schoolImages === 1 ? '' : 's'}`,
+  ].filter(Boolean)
+  return (
+    <p role="status" className="mt-4 rounded-xl border border-gold-400/50 bg-gold-100/50 px-4 py-3 text-sm text-navy-900" data-testid="unregistered-uploads">
+      <strong>{counts.total} upload{counts.total === 1 ? '' : 's'} not linked to any record</strong>
+      {parts.length ? ` (${parts.join(' · ')})` : ''}. These come from submissions that were started but not completed. They are
+      private and unused, and nothing is deleted automatically; see the clean-up procedure in the handover documentation.
+    </p>
+  )
+}
+
 export function AdminDashboardPage() {
   usePageTitle('Dashboard – Admin')
   const navigate = useNavigate()
@@ -71,6 +88,7 @@ export function AdminDashboardPage() {
           <StatCard loading={loading} label="Feedback to moderate" value={c?.pendingFeedback} icon="message" tone="purple" hint="Waiting for a decision" to="/admin/feedback" />
         </section>
       )}
+      {c?.unregisteredUploads && c.unregisteredUploads.total > 0 && <UnregisteredUploadsNotice counts={c.unregisteredUploads} />}
 
       <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
         <AdminCard

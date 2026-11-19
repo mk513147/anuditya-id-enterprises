@@ -1,5 +1,6 @@
 import { MailCheck } from 'lucide-react'
 import { useEffect, useRef } from 'react'
+import { DemoSubmissionNotice } from '@/components/shared/DemoSubmissionNotice'
 import { Button } from '@/components/ui/button'
 
 /** Shown after a successful submission. Honest about what happened: received, awaiting review. */
@@ -22,9 +23,7 @@ export function FeedbackThanks({ onAnother }: { onAnother: () => void }) {
       <Button size="lg" variant="outline" className="mt-6" onClick={onAnother}>
         Send more feedback
       </Button>
-      <p className="mx-auto mt-6 max-w-md rounded-xl bg-gold-100 px-4 py-3 text-xs leading-relaxed text-navy-900">
-        <strong>Prototype notice:</strong> this submission is kept in temporary demo memory only. It is not stored permanently and will be cleared when the page is refreshed.
-      </p>
+      <DemoSubmissionNotice />
     </div>
   )
 }

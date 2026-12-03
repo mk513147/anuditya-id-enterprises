@@ -1,6 +1,8 @@
+import { Download } from 'lucide-react'
 import { useState } from 'react'
 import { AdminCard, AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { DataTable } from '@/components/admin/DataTable'
+import { ImageZipExportDialog } from '@/components/admin/ImageZipExportDialog'
 import { Pagination } from '@/components/admin/Pagination'
 import { StatCard } from '@/components/admin/StatCard'
 import { EmptyState, ErrorState, SkeletonBlock } from '@/components/shared/QueryState'
@@ -11,6 +13,7 @@ import { FeedbackFilters } from '@/features/feedback/admin/FeedbackFilters'
 import { feedbackColumns, feedbackRowActions } from '@/features/feedback/admin/feedbackColumns'
 import { toFeedbackListParams, useFeedbackFilters } from '@/features/feedback/admin/useFeedbackFilters'
 import { usePageTitle } from '@/hooks/usePageTitle'
+import { feedbackRepository } from '@/services'
 import { isRepositoryError } from '@/services/errors'
 
 const PAGE_SIZE = 10
@@ -20,7 +23,16 @@ export function AdminFeedbackPage() {
   const { filters, update, clear, hasActiveFilters } = useFeedbackFilters()
   const { data, error, isPending, isError, isFetching, refetch } = useAdminFeedback(toFeedbackListParams(filters, PAGE_SIZE))
   const [openId, setOpenId] = useState<string | null>(null)
+  const [zipExport, setZipExport] = useState(false)
   const c = data?.counts
+
+  /** Uploaded photos of the feedback matching the current filters (any moderation status; administrator only). */
+  const exportItems = async () => {
+    const all = await feedbackRepository.list({ ...toFeedbackListParams(filters, 200), page: 1 })
+    return all.items
+      .filter((f) => f.uploadedImage)
+      .map((f) => ({ originalName: f.uploadedImage!.originalName ?? 'photo.jpg', download: (signal?: AbortSignal) => feedbackRepository.downloadUploadedImage(f.id, signal) }))
+  }
   const open = (f: { id: string }) => setOpenId(f.id)
 
   return (
@@ -34,6 +46,11 @@ export function AdminFeedbackPage() {
           ) : (
             'Review what customers have written and decide what is shown on the website.'
           )
+        }
+        actions={
+          <Button size="lg" variant="outline" onClick={() => setZipExport(true)} disabled={!data || data.total === 0}>
+            <Download aria-hidden /> Download photos (ZIP)
+          </Button>
         }
       />
 
@@ -93,6 +110,14 @@ export function AdminFeedbackPage() {
       </AdminCard>
 
       <FeedbackDetailDialog id={openId} onClose={() => setOpenId(null)} />
+      <ImageZipExportDialog
+        open={zipExport}
+        onClose={() => setZipExport(false)}
+        title="Feedback photos"
+        scope={hasActiveFilters ? 'the feedback matching the current filters (up to 200 entries)' : 'all feedback (up to 200 entries)'}
+        fileBase="feedback-photos"
+        loadItems={exportItems}
+      />
     </>
   )
 }

@@ -1,6 +1,6 @@
 -- Administrator content management (schools, services, advertisements, feedback) and public feedback submission.
 begin;
-select plan(42);
+select plan(43);
 
 insert into auth.users (id, email) values
   ('a0000000-0000-0000-0000-000000000001', 'admin@example.invalid'),
@@ -10,6 +10,9 @@ select private.provision_administrator('a0000000-0000-0000-0000-000000000001');
 -- Public feedback submission (always pending) -------------------------------------------------------------------------------------------------------
 set local role anon;
 select set_config('request.jwt.claims', '', true);
+select throws_ok($$select * from public.submit_feedback('Direct Caller', null, 5, 'Calling the function directly.')$$, '42501', null,
+  'anon can no longer call submit_feedback directly (only through the gateway, migration 20261022090001)');
+set local role service_role; -- the gateway
 select is((select status from public.submit_feedback('Test Visitor', 'Test School', 5, 'A perfectly fine feedback message.')), 'pending', 'public feedback is always stored as pending');
 select is((select count(*) from public.list_approved_feedback() where name = 'Test Visitor')::int, 0, 'and is not public until approved');
 select is((select count(*) from public.submit_feedback('  Spaced Name  ', '   ', 4, '  Trimmed feedback message here.  '))::int, 1, 'optional organisation may be blank');
@@ -19,6 +22,7 @@ select throws_ok($$select * from public.submit_feedback('Test Visitor', null, nu
 select throws_ok($$select * from public.submit_feedback('A', null, 5, 'A perfectly fine feedback message.')$$, '23514', null, 'a one-character name is rejected');
 select throws_ok($$select * from public.submit_feedback('Test Visitor', null, 5, 'too short')$$, '23514', null, 'a message under ten characters is rejected');
 select throws_ok($$select * from public.submit_feedback('Test Visitor', null, 5, repeat('x', 601))$$, '23514', null, 'a message over 600 characters is rejected');
+set local role anon;
 select throws_ok($$insert into public.feedback (name, rating, message, status) values ('Direct', 5, 'Direct insert attempt here.', 'approved')$$, '42501', null, 'anon cannot insert feedback directly, so cannot choose "approved"');
 reset role;
 select is((select count(*) from public.feedback where status = 'pending')::int, 2, 'only the two valid submissions were stored, both pending');

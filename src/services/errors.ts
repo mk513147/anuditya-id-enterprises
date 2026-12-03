@@ -28,6 +28,10 @@ export type RepositoryErrorCode =
   | 'not_stored'
   /** This school already has this exact image. */
   | 'duplicate_image'
+  /** Too many submissions from this connection in a short time (server-side rate limit). Retry later. */
+  | 'rate_limited'
+  /** The anti-abuse check (Cloudflare Turnstile) is missing, expired, already used, or failed. Complete it again. */
+  | 'verification_failed'
   /** Anything the data layer could not classify. The message is generic: raw server details are never shown. */
   | 'unknown'
 

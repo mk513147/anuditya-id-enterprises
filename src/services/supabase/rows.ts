@@ -179,7 +179,8 @@ export const toAdminFile = (r: FileRow) => ({
 })
 
 // ------------------------------------------------------------------ services
-export const SERVICE_COLUMNS = 'id, slug, title, tagline, category, description, image_url, icon, enabled, display_order'
+export const SERVICE_COLUMNS =
+  'id, slug, title, tagline, category, description, image_url, icon, enabled, display_order, image_path, image_original_name, image_mime_type, image_size_bytes, image_uploaded_at'
 export interface ServiceRow {
   id: string
   slug: string
@@ -191,7 +192,13 @@ export interface ServiceRow {
   icon: string
   enabled?: boolean
   display_order: number
+  image_path?: string | null
+  image_original_name?: string | null
+  image_mime_type?: string | null
+  image_size_bytes?: number | null
+  image_uploaded_at?: string | null
 }
+/** `uploadedImage` is added by the repository once the object has a short-lived link. */
 export const toService = (r: ServiceRow): Service => ({
   id: r.id,
   slug: r.slug,
@@ -238,7 +245,8 @@ export const toAdvertisement = (r: AdRow): Advertisement => ({
 })
 
 // ------------------------------------------------------------------ feedback
-export const FEEDBACK_COLUMNS = 'id, name, organization, rating, message, status, created_at'
+export const FEEDBACK_COLUMNS =
+  'id, name, organization, rating, message, status, created_at, image_url, image_path, image_original_name, image_mime_type, image_size_bytes, image_uploaded_at'
 export interface FeedbackRow {
   id: string
   name: string
@@ -247,6 +255,12 @@ export interface FeedbackRow {
   message: string
   status?: Feedback['status']
   created_at: string
+  image_url?: string | null
+  image_path?: string | null
+  image_original_name?: string | null
+  image_mime_type?: string | null
+  image_size_bytes?: number | null
+  image_uploaded_at?: string | null
 }
 export const toFeedback = (r: FeedbackRow): Feedback => ({
   id: r.id,
@@ -256,4 +270,6 @@ export const toFeedback = (r: FeedbackRow): Feedback => ({
   message: r.message,
   status: r.status ?? 'approved', // the public function returns approved feedback only
   createdAt: r.created_at,
+  // Administrator reads only (the public list no longer returns it); never displayed as an image.
+  legacyImageLink: opt(r.image_url ?? null),
 })

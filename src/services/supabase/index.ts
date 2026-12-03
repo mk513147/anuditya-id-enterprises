@@ -2,6 +2,7 @@ import { createSupabaseAdvertisementRepository } from './advertisements'
 import { createSupabaseDashboardRepository } from './dashboard'
 import { createSupabaseFeedbackRepository } from './feedback'
 import { createSupabaseFileRepository } from './files'
+import { createSupabaseVerificationRepository } from './gateway'
 import { createSupabaseOrderRepository } from './orders'
 import { createSupabaseSchoolRepository } from './schools'
 import { createSupabaseServiceRepository } from './services'
@@ -22,5 +23,6 @@ export function createSupabaseRepositories(client: Client | null) {
     fileRepository: createSupabaseFileRepository(client),
     schoolRepository: createSupabaseSchoolRepository(client),
     dashboardRepository: createSupabaseDashboardRepository(client),
+    verificationRepository: createSupabaseVerificationRepository(client),
   }
 }

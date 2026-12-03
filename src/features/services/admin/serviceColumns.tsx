@@ -30,7 +30,7 @@ export const serviceColumns = (on: ServiceActionHandler): Column<Service>[] => [
   },
   { key: 'category', header: 'Category', cell: (s) => categoryLabel(s.category) },
   { key: 'status', header: 'Status', cell: (s) => <StatusBadge tone={s.enabled ? 'green' : 'neutral'}>{s.enabled ? 'Enabled' : 'Disabled'}</StatusBadge> },
-  { key: 'image', header: 'Image', cell: (s) => (s.image ? 'Linked' : <span className="font-normal text-muted-ink">Placeholder</span>) },
+  { key: 'image', header: 'Image', cell: (s) => (s.uploadedImage ? 'Uploaded' : s.image ? 'Linked' : <span className="font-normal text-muted-ink">Placeholder</span>) },
   { key: 'order', header: 'Position', cell: (s) => s.order },
 ]
 

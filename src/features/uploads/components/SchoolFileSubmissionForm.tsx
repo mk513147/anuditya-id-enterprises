@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Textarea } from '@/components/ui/textarea'
 import { waMessages } from '@/lib/whatsapp'
+import { useSubmissionTicket } from '@/features/verification/useSubmissionTicket'
 import { describeError, isRepositoryError } from '@/services/errors'
 import { FILE_CATEGORIES, FILE_CATEGORY_LABEL, type FileUploadResult } from '@/types'
 import {
@@ -30,6 +31,9 @@ const inputCls = 'h-11 text-base'
  */
 export function SchoolFileSubmissionForm({ onSubmitted }: { onSubmitted: (result: FileUploadResult) => void }) {
   const sub = useSubmitSchoolFile()
+  const verification = useSubmissionTicket('school-file')
+  // Refusals not about one field and raised before the upload starts (the security check).
+  const [formError, setFormError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const progressRef = useRef<HTMLDivElement>(null)
   const errorRef = useRef<HTMLParagraphElement>(null)
@@ -89,6 +93,8 @@ export function SchoolFileSubmissionForm({ onSubmitted }: { onSubmitted: (result
     try {
       if (!(await checkFile()) || !file) return
       setChecking(false)
+      setFormError(null)
+      const ticket = await verification.getTicket()
       const result = await sub.submit({
         schoolId: v.schoolId,
         contactPerson: v.contactPerson,
@@ -97,9 +103,13 @@ export function SchoolFileSubmissionForm({ onSubmitted }: { onSubmitted: (result
         description: v.description,
         instructions: v.instructions || undefined,
         file,
+        ticket,
       })
+      verification.done()
       onSubmitted(result)
     } catch (e) {
+      verification.onFailure(e)
+      if (isRepositoryError(e, 'verification_failed') || isRepositoryError(e, 'not_configured')) setFormError(describeError(e, 'Please try again.'))
       // Field problems found by the repository or the database go back to their fields; the rest shows as an alert.
       if (isRepositoryError(e, 'invalid_input') && e.fieldErrors) {
         for (const [k, message] of Object.entries(e.fieldErrors)) {
@@ -210,6 +220,12 @@ export function SchoolFileSubmissionForm({ onSubmitted }: { onSubmitted: (result
         Your file and contact details will be reviewed by AnudityaID's administrator, who may contact you about this submission.
       </p>
 
+      {verification.widget}
+
+      {formError && !sub.isPending && !sub.isError && (
+        <p role="alert" className="mt-4 rounded-xl border border-destructive/30 bg-red-50 p-3 text-sm text-destructive" data-testid="file-form-error">{formError}</p>
+      )}
+
       {sub.isPending && <UploadProgress ref={progressRef} percent={sub.progress} />}
 
       {sub.isError && !sub.isPending && (
@@ -229,7 +245,7 @@ export function SchoolFileSubmissionForm({ onSubmitted }: { onSubmitted: (result
         </div>
       )}
 
-      <Button type="submit" size="lg" disabled={busy} className="mt-5 w-full sm:w-auto sm:min-w-52">
+      <Button type="submit" size="lg" disabled={busy || !verification.configured} className="mt-5 w-full sm:w-auto sm:min-w-52">
         {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}
         {sub.isPending ? 'Submitting…' : checking ? 'Checking file…' : 'Submit File'}
       </Button>

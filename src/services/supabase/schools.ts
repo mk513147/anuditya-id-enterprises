@@ -1,11 +1,12 @@
 import { nextFreeSlug } from '@/lib/slug'
 import type { SchoolImage, SchoolImageStatus, SchoolInput } from '@/types'
 import { normalizeContact } from '@/validations/fileSubmission'
-import { inspectImage, schoolImageSubmissionSchema, type ImageCheck } from '@/validations/schoolImage'
+import { inspectImage, schoolImageSubmissionSchema } from '@/validations/schoolImage'
 import { parseInput } from '../validate'
 import { RepositoryError } from '../errors'
 import type { SchoolRepository } from '../types'
 import { SCHOOL_COLUMNS, toSchool, type SchoolRow } from './rows'
+import { callGateway, requireTicket } from './gateway'
 import { guarded, ilikeAny, isUuid, requireClient, requireId, searchTerm, toRepositoryError, unwrap, type Client } from './shared'
 
 const clean = (input: SchoolInput) => ({
@@ -82,36 +83,6 @@ const IMAGE_ERRORS = {
   byMessage: { duplicate_image: 'duplicate_image', invalid_image: 'invalid_input', image_not_uploaded: 'unknown', not_approved: 'invalid_status', primary_image: 'invalid_status' },
   unique: 'duplicate_image',
 } as const
-
-/** Storage reports an object that already exists (a non-overwriting upload to a taken name). */
-const alreadyExists = (e: unknown) => {
-  const x = (e ?? {}) as { statusCode?: string | number; message?: string; error?: string }
-  return String(x.statusCode) === '409' || /already exists|duplicate/i.test(`${x.message ?? ''} ${x.error ?? ''}`)
-}
-
-/**
- * The ONE image-storing routine, shared by the administrator uploader and the public form: the file has already passed
- * inspectImage (type, size, signature, decode, checksum); it is uploaded without overwriting, then registered.
- *   - Administrator path: a random name; if registration fails the uploaded object is removed again (the orphan-only
- *     delete policy allows exactly that).
- *   - Public path: a content-named object (checksum), so a retry finds "already exists", which is our own object, and
- *     simply registers it again. Nothing is deleted: anonymous visitors have no delete permission.
- */
-async function storeImage(
-  c: Client,
-  check: Extract<ImageCheck, { ok: true }>,
-  { path, register, contentNamed }: { path: string; register: () => Promise<{ data: unknown; error: unknown }>; contentNamed: boolean },
-): Promise<unknown> {
-  // The cleaned copy (metadata removed) is stored, never the original bytes.
-  const up = await guarded(() => c.storage.from(IMAGE_BUCKET).upload(path, check.data, { contentType: check.type.mime, upsert: false, cacheControl: '3600' }))
-  if (up.error && !(contentNamed && alreadyExists(up.error))) throw toRepositoryError(up.error)
-  const reg = await guarded(register)
-  if (reg.error) {
-    if (!contentNamed) await guarded(() => c.storage.from(IMAGE_BUCKET).remove([path])).catch(() => undefined)
-    throw toRepositoryError(reg.error, IMAGE_ERRORS)
-  }
-  return reg.data
-}
 
 async function checkedImage(file: File) {
   const check = await inspectImage(file)
@@ -205,52 +176,37 @@ export function createSupabaseSchoolRepository(client: Client | null): SchoolRep
       const c = requireClient(client)
       const id = requireId(schoolId, 'school')
       const check = await checkedImage(file)
-      // A random object name inside the school's folder. The database re-checks the administrator, the school, the stored
-      // type and size, and the shared duplicate rule (one record per school and checksum, whoever added it).
-      const path = `schools/${id}/${crypto.randomUUID()}.${check.type.ext}`
-      const data = await storeImage(c, check, {
-        path,
-        contentNamed: false,
-        register: () => Promise.resolve(c.rpc('admin_register_school_image', { p_school_id: id, p_storage_path: path, p_original_name: file.name, p_sha256: check.sha256, p_alt_text: altText?.trim() || null })),
-      })
-      const r = (data as { image_id: string }[] | null)?.[0]
-      if (!r) throw new RepositoryError('unknown', 'The image could not be confirmed. Please refresh the list.')
-      const row = unwrap(await guarded(() => Promise.resolve(c.from('school_images').select(IMAGE_COLUMNS).eq('id', r.image_id).maybeSingle()))) as ImageRow | null
+      // The gateway validates and fully decodes the image on the server, stores it under a name it chooses, and registers it
+      // with the administrator's own session (the database re-checks the administrator, the school, the stored type and
+      // size, and the duplicate rule; the checksum is computed on the server). Removed again if registration fails.
+      let r: { imageId?: string }
+      try {
+        r = await callGateway<{ imageId?: string }>(client, {
+          action: 'admin-image', target: 'school', id, altText: altText?.trim() || '', file: new File([check.data], file.name, { type: check.type.mime }),
+        })
+      } catch (e) {
+        throw e instanceof RepositoryError && e.fieldErrors ? new RepositoryError(e.code, e.message, undefined, { file: e.message }) : e
+      }
+      if (!r?.imageId) throw new RepositoryError('unknown', 'The image could not be confirmed. Please refresh the list.')
+      const imageId = r.imageId
+      const row = unwrap(await guarded(() => Promise.resolve(c.from('school_images').select(IMAGE_COLUMNS).eq('id', imageId).maybeSingle()))) as ImageRow | null
       if (!row) throw new RepositoryError('unknown', 'The image could not be confirmed. Please refresh the list.')
       const signed = await guarded(() => c.storage.from(IMAGE_BUCKET).createSignedUrl(row.storage_path, IMAGE_URL_SECONDS))
       return toImage(row, signed.data?.signedUrl ?? '')
     },
 
     async submitImage(input, file) {
-      const c = requireClient(client)
       const v = parseInput(schoolImageSubmissionSchema, { ...input, note: input.note ?? '' }, 'Please check the form.')
-      const schoolId = v.schoolId
+      const ticket = requireTicket(input.ticket)
       const check = await checkedImage(file)
-      const schools = unwrap(await guarded(() => Promise.resolve(c.rpc('list_active_schools')))) as { id: string }[]
-      if (!schools.some((s) => s.id === schoolId)) throw new RepositoryError('school_unavailable', 'This school is not accepting submissions.')
-      // Skip the upload entirely when the school already has this exact image (no object, no record).
-      const present = unwrap(await guarded(() => Promise.resolve(c.rpc('school_image_already_present', { p_school_id: schoolId, p_sha256: check.sha256 })))) as boolean
-      if (present) return 'already_present'
-      const path = `submissions/${schoolId}/${check.sha256}.${check.type.ext}`
-      const data = await storeImage(c, check, {
-        path,
-        contentNamed: true,
-        register: () =>
-          Promise.resolve(
-            c.rpc('submit_school_image', {
-              p_school_id: schoolId,
-              p_contact_person: v.contactPerson,
-              p_contact_details: normalizeContact(v.contactDetails),
-              p_storage_path: path,
-              p_original_name: file.name,
-              p_sha256: check.sha256,
-              p_note: v.note || null,
-            }),
-          ),
+      // Through the gateway: ticket (one per batch), rate limits, school check, server-side validation and re-encoding.
+      // The SERVER computes the checksum, skips an image the school already has, and stores the rest as pending review.
+      const r = await callGateway<{ status?: string }>(client, {
+        action: 'school-image', ticket, schoolId: v.schoolId, contactPerson: v.contactPerson, contactDetails: normalizeContact(v.contactDetails) ?? '',
+        note: v.note || '', file: new File([check.data], file.name, { type: check.type.mime }),
       })
-      const status = (data as { status: string }[] | null)?.[0]?.status
-      if (status !== 'submitted' && status !== 'already_present') throw new RepositoryError('unknown', 'The image could not be confirmed. Please try again.')
-      return status
+      if (r?.status !== 'submitted' && r?.status !== 'already_present') throw new RepositoryError('unknown', 'The image could not be confirmed. Please try again.')
+      return r.status
     },
 
     async setPrimaryImage(imageId) {

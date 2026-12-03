@@ -12,7 +12,7 @@ select is(private.format_reference('JOB', 10000, 4) ~ '^JOB-[0-9]{4}-10000$', tr
 insert into public.schools (id, name, slug, code, contact_person, phone, is_active) values
   ('d0000000-0000-0000-0000-0000000000a1', 'Boundary School', 'boundary-school', 'BND-001', 'Test Person', '9000000001', true);
 select setval('private.student_reference_seq', 99999, false);
-set local role anon;
+set local role service_role; -- the gateway calls submit_student (migration 20261022090001)
 select set_config('request.jwt.claims', '', true);
 select lives_ok($$select * from public.submit_student('d0000000-0000-0000-0000-0000000000a1', 'First Student', 'Test Father', 'Test Mother', date '2012-04-12', 'Class 6', 'A', '1', 'B1', '1 Sample Road, Demo Town', '9000000021')$$, 'submission #99999 succeeds');
 select lives_ok($$select * from public.submit_student('d0000000-0000-0000-0000-0000000000a1', 'Second Student', 'Test Father', 'Test Mother', date '2012-04-12', 'Class 6', 'A', '2', 'B2', '1 Sample Road, Demo Town', '9000000022')$$, 'submission #100000 succeeds');

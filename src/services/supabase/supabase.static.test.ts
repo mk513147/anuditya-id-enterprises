@@ -43,15 +43,18 @@ describe('the browser calls only real database functions, with their real parame
     })),
   )
 
-  it('finds the calls (the withdrawn submit_file_upload is no longer called)', () => {
+  it('finds the calls; submissions and image registration are NOT among them (the gateway makes those calls)', () => {
     expect(new Set(calls.map((c) => c.name))).toEqual(
       new Set([
-        'admin_summary', 'list_active_schools', 'resolve_school', 'submit_student', 'admin_review_student', 'track_order', 'admin_create_order',
+        'admin_summary', 'list_active_schools', 'resolve_school', 'admin_review_student', 'track_order', 'admin_create_order',
         'admin_rotate_tracking_code', 'admin_set_order_status', 'list_enabled_services', 'list_published_advertisements', 'list_approved_feedback',
-        'submit_feedback', 'submit_school_file', 'admin_review_file', 'admin_register_school_image', 'admin_set_primary_school_image',
-        'school_image_already_present', 'submit_school_image', 'admin_review_school_image',
+        'admin_review_file', 'admin_set_primary_school_image', 'admin_review_school_image', 'admin_clear_service_image',
       ]),
     )
+  })
+
+  it('the browser never writes to Storage (every upload goes through the submission gateway)', () => {
+    for (const f of appFiles) expect(code(f), rel(f)).not.toMatch(/\.upload\(/)
   })
 
   it.each(calls.map((c) => [`${c.name} (${c.file})`, c] as const))('%s', (_label, c) => {
@@ -59,6 +62,31 @@ describe('the browser calls only real database functions, with their real parame
     expect(fn, `public.${c.name} is not defined by any migration`).toBeDefined()
     for (const k of c.keys) expect(fn!.params, `${c.name} has no parameter ${k}`).toContain(k)
     for (const r of fn!.required) expect(c.keys, `${c.name} needs ${r}`).toContain(r)
+  })
+})
+
+describe('the submission gateway (Edge Function) calls real database functions with their real parameter names', () => {
+  const fns = migrationFunctions()
+  const GATEWAY = path.join(ROOT, 'supabase/functions/submissions/handler.ts')
+  const src = code(GATEWAY)
+  const calls = [...src.matchAll(/\b(?:rpc|userRpc)\((?:jwt,\s*)?'(\w+)'\s*,\s*\{([\s\S]*?)\}\s*\)/g)].map((m) => ({ name: m[1], keys: [...m[2].matchAll(/(p_\w+)\s*:/g)].map((k) => k[1]) }))
+
+  it('finds the submission and image-registration calls', () => {
+    expect(new Set(calls.map((c) => c.name))).toEqual(new Set([
+      'submit_student', 'submit_feedback', 'submit_school_file', 'school_image_already_present', 'submit_school_image', 'admin_set_service_image', 'admin_register_school_image',
+    ]))
+  })
+
+  it.each(calls.map((c) => [c.name, c] as const))('%s', (_label, c) => {
+    const fn = fns.get(c.name)
+    expect(fn, `public.${c.name} is not defined by any migration`).toBeDefined()
+    for (const k of c.keys) expect(fn!.params, `${c.name} has no parameter ${k}`).toContain(k)
+    for (const r of fn!.required) expect(c.keys, `${c.name} needs ${r}`).toContain(r)
+  })
+
+  it('submit_feedback has no image-link parameter any more, and the gateway sends none', () => {
+    expect(fns.get('submit_feedback')!.params).not.toContain('p_image_url')
+    expect(src).not.toMatch(/image_?url|imageUrl/i)
   })
 })
 

@@ -6,7 +6,7 @@
 import type { Client } from './shared'
 
 export interface RecordedCall {
-  kind: 'from' | 'rpc' | 'upload' | 'signedUrl' | 'signedUrls' | 'remove' | 'download'
+  kind: 'from' | 'rpc' | 'upload' | 'signedUrl' | 'signedUrls' | 'remove' | 'download' | 'invoke'
   /** Table, function or bucket name. */
   target: string
   args?: unknown
@@ -51,6 +51,17 @@ export function createFakeClient(responder: Responder = () => undefined) {
     )
 
   const client = {
+    functions: {
+      /** Edge Function call; `args.fields` holds the FormData entries (files as File objects). */
+      async invoke(name: string, options: { body?: unknown } = {}) {
+        const body = options.body
+        const fields = body instanceof FormData ? Object.fromEntries([...body.entries()]) : body
+        const call: RecordedCall = { kind: 'invoke', target: name, args: { fields }, ops: [] }
+        calls.push(call)
+        const r = respond(call)
+        return { data: r.data, error: r.error }
+      },
+    },
     from(table: string) {
       const call: RecordedCall = { kind: 'from', target: table, ops: [] }
       calls.push(call)
@@ -65,7 +76,7 @@ export function createFakeClient(responder: Responder = () => undefined) {
       from(bucket: string) {
         return {
           async upload(path: string, _file: unknown, options: unknown) {
-            const call: RecordedCall = { kind: 'upload', target: bucket, args: { path, options }, ops: [] }
+            const call: RecordedCall = { kind: 'upload', target: bucket, args: { path, options, body: _file }, ops: [] }
             calls.push(call)
             return respond(call)
           },

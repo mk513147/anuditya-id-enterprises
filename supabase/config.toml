@@ -414,3 +414,11 @@ enabled = true
 # formatted with uppercase keywords, indent 2, max width 180, trailing commas,
 # and column/key alignment. Set to "null" to emit raw, unformatted SQL.
 # format_options = "{\"keywordCase\":\"upper\",\"indent\":2,\"maxWidth\":180,\"commaStyle\":\"trailing\"}"
+
+# Submission gateway (docs/submission-gateway.md). The function does its own authorization: public actions need a
+# Turnstile-backed ticket, administrator actions a valid administrator session. JWT verification at the platform edge is
+# off so that publishable (non-JWT) API keys also work; it would add nothing for the public actions.
+[functions.submissions]
+enabled = true
+verify_jwt = false
+import_map = "./functions/deno.json"

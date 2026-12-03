@@ -5,7 +5,9 @@ import type { ID, Service, ServiceCategory, ServiceInput } from '@/types'
 import { serviceInputSchema } from '@/validations/service'
 import { RepositoryError } from '../errors'
 import type { ServiceRepository } from '../types'
+import { checkedContentImage } from '../contentImageCheck'
 import { db } from './db'
+import { mockImageBytes, removeMockImage, storeMockImage } from './media'
 
 const CATEGORY_IDS: string[] = SERVICE_CATEGORIES.map((c) => c.id)
 const byOrder = (a: Service, b: Service) => a.order - b.order
@@ -115,5 +117,32 @@ export const mockServiceRepository: ServiceRepository = {
     if (service.enabled === enabled) throw new RepositoryError('no_change', `The service is already ${enabled ? 'enabled' : 'disabled'}.`)
     service.enabled = enabled
     return { ...service }
+  },
+
+  // Same rules as the live repository: checked image, replaces the link, the old image is removed only afterwards.
+  async setUploadedImage(id, file) {
+    const service = findById(id)
+    const check = await checkedContentImage(file)
+    await delay(500)
+    const previous = service.uploadedImage
+    const uploaded = storeMockImage(`service:${service.id}`, file, check)
+    if (previous && previous.url !== uploaded.url && previous.url.startsWith('blob:') && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(previous.url)
+    service.uploadedImage = uploaded
+    service.image = undefined
+    return { ...service }
+  },
+
+  async removeUploadedImage(id) {
+    await delay(250)
+    const service = findById(id)
+    if (!service.uploadedImage) throw new RepositoryError('no_change', 'This service has no uploaded image.')
+    removeMockImage(`service:${service.id}`, service.uploadedImage)
+    service.uploadedImage = undefined
+    return { ...service }
+  },
+
+  async downloadUploadedImage(id) {
+    const service = findById(id)
+    return service.uploadedImage ? mockImageBytes(`service:${service.id}`) : null
   },
 }

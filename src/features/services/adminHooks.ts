@@ -34,3 +34,14 @@ export function useSetServiceEnabled() {
   const invalidate = useInvalidateAfterWrite()
   return useMutation({ mutationFn: (v: { id: ID; enabled: boolean }) => serviceRepository.setEnabled(v.id, v.enabled), onSuccess: invalidate })
 }
+
+/** Uploads (or replaces) a service's image; resolves only once the database confirmed it. */
+export function useSetServiceImage() {
+  const invalidate = useInvalidateAfterWrite()
+  return useMutation({ mutationFn: (v: { id: ID; file: File }) => serviceRepository.setUploadedImage(v.id, v.file), onSuccess: invalidate })
+}
+
+export function useRemoveServiceImage() {
+  const invalidate = useInvalidateAfterWrite()
+  return useMutation({ mutationFn: (id: ID) => serviceRepository.removeUploadedImage(id), onSuccess: invalidate })
+}

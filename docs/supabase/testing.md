@@ -1,6 +1,9 @@
 # Database security tests
 
-Sixteen pgTAP-style test files in `supabase/tests/database/` with 514 assertions in total (28 + 28 + 37 + 51 + 52 + 38 + 42 + 42 + 47 + 41 + 46 + 9 + 17 + 16 + 12 + 8).
+Eighteen pgTAP-style test files in `supabase/tests/database/` with 596 assertions in total (29 + 28 + 37 + 52 + 52 + 39 + 43 + 42 + 49 + 42 + 49 + 9 + 17 + 16 + 12 + 8 + 56 + 16).
+`17_submission_gateway` covers migration 23 (the server-side rate limiter: counting, refused hits still count, aligned windows, cleanup, invalid input; only the gateway may call it; counters unreadable by clients). Since migration 23 the earlier files submit and upload as `service_role` (the gateway) and also assert that `anon` can no longer call the submit functions or insert into Storage.
+The Edge Function itself is tested with Deno: `cd supabase/functions && deno test --allow-read --allow-env` (49 tests; see docs/submission-gateway.md).
+`16_service_feedback_images` covers migration 22 (bucket, policies per role, approval-gated public reads, service image functions, feedback images, retries, link-only and image-less records, orphan count).
 `12_idempotent_submissions`, `13_rpc_hardening`, `14_school_slug_history` and `15_orphan_upload_counts` cover migrations 18–21 (audit findings F-24, F-22, F-14, F-08). The emulator has a single connection, so lock behaviour is checked by declared lock modes and outcomes, not by real concurrent sessions.
 `11_reference_numbers.test.sql` covers migration 17 (reference numbers past their padding width, including three anonymous submissions across #99999 → #100001).
 `10_public_school_image_submissions.test.sql` covers migration 16 (public school-image submissions: the insert-only `submissions/` storage policy, `submit_school_image`, the duplicate rule shared with administrator uploads, review, primary only when approved).
@@ -48,7 +51,7 @@ all seven test files were executed in an in-memory PostgreSQL emulator (PGlite) 
   and `storage.buckets`/`storage.objects` with RLS on;
 - supplies a tiny pgTAP-compatible set of functions (`plan`, `ok`, `is`, `isnt`, `throws_ok`, `lives_ok`, `is_empty`, `finish`).
 
-Results of the latest local emulator run (2026-10-30): all 21 migrations apply in order, `seed.sql` loads, **514 assertions pass, 0 fail**.
+Results of the latest local emulator run (2026-11-20): all 23 migrations apply in order, `seed.sql` loads, **596 assertions pass, 0 fail**.
 **Mutation check:** seven deliberate weakenings (anon `SELECT` on students, RLS disabled on orders, anon execute on an admin
 function, tracking that ignores the code, public bucket, an anon storage policy, update grant on the approval column) were
 each caught by at least one test.

@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import type { StudentEditInput } from '@/types'
 import { stripImageMetadata } from '@/lib/imageMetadata'
-import { sniffImage } from './imageSignature'
+import { shrinkForUpload } from '@/lib/imageResize'
+import { CMYK_MESSAGE, isCmykJpeg, sniffImage } from './imageSignature'
 
 export const PHOTO_MAX_BYTES = 2 * 1024 * 1024 // prototype limit; adjust for production
 export const PHOTO_ACCEPT = 'image/jpeg,image/png,.jpg,.jpeg,.png'
@@ -48,21 +49,36 @@ export async function inspectPhoto(file: File): Promise<{ ok: true; mime: 'image
   }
   const type = sniffImage(bytes.subarray(0, 16))
   if (!type || type.ext === 'webp') return { ok: false, message: 'This file is not a real JPG or PNG photo. Please choose another photo.' }
+  if (type.ext === 'jpg' && isCmykJpeg(bytes)) return { ok: false, message: CMYK_MESSAGE }
   // Location, device and other metadata are removed before upload (the picture itself is not changed). F-07.
   const clean = stripImageMetadata(bytes, type.ext)
   if (!clean) return { ok: false, message: 'This photo is damaged and cannot be opened. Please choose another photo.' }
-  const data = new Blob([clean as BlobPart], { type: type.mime })
+  let data = new Blob([clean as BlobPart], { type: type.mime })
+  let finalType = type
   if (typeof createImageBitmap === 'function') {
+    let bitmap: ImageBitmap
     try {
-      const bitmap = await createImageBitmap(data)
-      const empty = bitmap.width === 0 || bitmap.height === 0
-      bitmap.close()
-      if (empty) return { ok: false, message: 'This photo is empty or damaged. Please choose another photo.' }
+      bitmap = await createImageBitmap(data)
     } catch {
       return { ok: false, message: 'This photo is damaged and cannot be opened. Please choose another photo.' }
     }
+    try {
+      if (bitmap.width === 0 || bitmap.height === 0) return { ok: false, message: 'This photo is empty or damaged. Please choose another photo.' }
+      // Very large photos are shrunk to at most 2560 px on the long side (the server refuses oversized images).
+      const smaller = await shrinkForUpload(bitmap, type.mime as 'image/jpeg' | 'image/png', PHOTO_MAX_BYTES)
+      if (smaller) {
+        const out = new Uint8Array(await smaller.arrayBuffer())
+        const outType = sniffImage(out.subarray(0, 16))
+        if (outType && outType.ext !== 'webp') {
+          finalType = outType
+          data = new Blob([out as BlobPart], { type: outType.mime })
+        }
+      }
+    } finally {
+      bitmap.close()
+    }
   }
-  return { ok: true, mime: type.mime as 'image/jpeg' | 'image/png', ext: type.ext as 'jpg' | 'png', data }
+  return { ok: true, mime: finalType.mime as 'image/jpeg' | 'image/png', ext: finalType.ext as 'jpg' | 'png', data }
 }
 
 /** Strips spaces/dashes and a leading +91 / 91 / 0, leaving the bare number for validation and submission. */

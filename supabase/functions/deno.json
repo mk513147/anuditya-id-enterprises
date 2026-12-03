@@ -1,0 +1,6 @@
+{
+  "nodeModulesDir": "none",
+  "compilerOptions": { "strict": true },
+  "lint": { "exclude": ["_shared/decoders/vendor/"] },
+  "fmt": { "exclude": ["_shared/decoders/vendor/", "_shared/decoders/wasm.generated.ts"] }
+}

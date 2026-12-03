@@ -49,6 +49,8 @@ export interface SchoolImageSubmission {
   /** An email address or a 10-digit mobile number. */
   contactDetails: string
   note?: string
+  /** Proof of a completed anti-abuse check; one ticket covers a whole batch (live data only). */
+  ticket?: string
 }
 
 /** Outcome of one public image submission: stored for review, or the school already has this exact image. */
@@ -110,7 +112,11 @@ export type StudentEditInput = Pick<
 export type StudentSubmission = Omit<
   Student,
   'id' | 'referenceNo' | 'submittedAt' | 'updatedAt' | 'isArchived' | 'archivedAt' | 'photoUrl' | 'approvalStatus' | 'reviewedAt'
-> & { photo: File }
+> & {
+  photo: File
+  /** Proof of a completed anti-abuse check (live data only; see SubmissionTicket). */
+  ticket?: string
+}
 
 export interface StudentSubmissionResult {
   referenceNo: string
@@ -243,6 +249,8 @@ export interface SchoolFileSubmission {
   description: string
   instructions?: string
   file: File
+  /** Proof of a completed anti-abuse check (live data only). */
+  ticket?: string
 }
 
 export type FileStorageState = 'stored' | 'metadata_only'
@@ -252,6 +260,20 @@ export type FileUploadResult = Pick<UploadedFile, 'referenceNo' | 'originalName'
 
 export type ServiceCategory = 'id-cards' | 'school-materials' | 'design-printing'
 
+/**
+ * An image uploaded as a file (stored privately). `url` is a short-lived link for showing it, created for the viewer
+ * (administrator: any image; public: only images of enabled services / approved feedback). The metadata is present in
+ * the administrator's views; the public lists carry only the link.
+ */
+export interface UploadedImage {
+  url: string
+  /** The file name as it was uploaded (kept for downloads; never used as the stored object's name). */
+  originalName?: string
+  mimeType?: 'image/jpeg' | 'image/png' | 'image/webp'
+  sizeBytes?: number
+  uploadedAt?: ISODate
+}
+
 export interface Service {
   id: ID
   slug: string
@@ -260,13 +282,18 @@ export interface Service {
   tagline: string
   category: ServiceCategory
   description: string
-  /** Real photo URL. When empty the UI renders a branded placeholder. */
+  /** Real photo URL (an image link). When empty and no image was uploaded, the UI renders a branded placeholder. */
   image?: string
+  /** An uploaded image. When present it is shown instead of the link (one image per service). */
+  uploadedImage?: UploadedImage
   /** Key into the placeholder icon map (see lib/icons.ts) */
   icon: string
   enabled: boolean
   order: number
 }
+
+/** The image to show for a service: the uploaded one, else the link, else none (placeholder). */
+export const serviceImageSrc = (s: Pick<Service, 'image' | 'uploadedImage'>): string | undefined => s.uploadedImage?.url || s.image || undefined
 
 /** The fields an admin controls. id, slug and display order are assigned by the data layer. */
 export type ServiceInput = Pick<Service, 'title' | 'tagline' | 'category' | 'description' | 'image' | 'icon' | 'enabled'>
@@ -305,12 +332,26 @@ export interface Feedback {
   message: string
   status: FeedbackStatus
   createdAt: ISODate
+  /**
+   * An image link a visitor gave before links were removed (audit finding SR-04). Administrator view only, shown as
+   * text: it is never loaded as an image and never returned to the public.
+   */
+  legacyImageLink?: string
+  /** An uploaded image (private until the feedback is approved). */
+  uploadedImage?: UploadedImage
 }
+
+/** The image to show for a feedback entry: an uploaded photo only (external links are never displayed). */
+export const feedbackImageSrc = (f: Pick<Feedback, 'uploadedImage'>): string | undefined => f.uploadedImage?.url || undefined
 
 /** What the public feedback form submits. New feedback is always stored as pending approval. */
 export type FeedbackInput = Pick<Feedback, 'name' | 'organization' | 'rating' | 'message'> & {
   /** Random id for this submission attempt; a retry with the same id returns the original result (no duplicate). */
   requestId?: ID
+  /** Optional photo (JPEG / PNG / WebP, up to 5 MB). Image links are not accepted. */
+  image?: File
+  /** Proof of a completed anti-abuse check (live data only). */
+  ticket?: string
 }
 
 export interface FeedbackSubmissionResult {

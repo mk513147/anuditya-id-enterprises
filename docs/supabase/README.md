@@ -1,7 +1,7 @@
 # Supabase integration
 
 **Status (read-only check, 2026-10-30):** `npx supabase migration list --linked` shows migrations **1-16 recorded as
-applied** in the linked project's history; migrations **17-21 (`20261016090001` … `20261020090001`) are local only and
+applied** in the linked project's history; migrations **17-23 (`20261016090001` … `20261022090001`) are local only and
 not applied**. A recorded
 version is not proof that the hosted schema matches the files: run the read-only preflight
 (`supabase/provisioning/01_preflight_read_only.sql`) and `supabase/verification/verify-public-api.mjs` to confirm. The app now has Supabase repository adapters for every module (Phase 3, see
@@ -44,6 +44,8 @@ Authentication and the administrator account: [authentication.md](authentication
 | 18 | `20261017090001_idempotent_public_submissions.sql` | A retried public submission returns its original result: student (same photo object + same details), school file (same object + same details), feedback (new optional `p_request_id`, unique). A different submission presenting a used object is still refused. Not applied. |
 | 19 | `20261018090001_rpc_hardening.sql` | Oversized input refused early by `track_order`, `resolve_school`, `school_image_already_present`; image functions lock the school `FOR NO KEY UPDATE`; set-primary locks, then re-reads the image; row locks in `admin_set_order_status` / `admin_review_student`; new orders cannot be expected before their order date (`NOT VALID`). Not applied. |
 | 20 | `20261019090001_school_slug_history.sql` | `school_slug_history` (admin-read only): a school's old link names are reserved for it; `resolve_school` follows an old name to its own school. Not applied. |
+| 22 | `20261021090001_service_and_feedback_images.sql` | Uploaded images for services (administrator) and feedback (public, private until approved): private bucket `content-images`, image metadata columns, least-privilege Storage policies (public read only for enabled services / approved feedback), `admin_set_service_image`, `admin_clear_service_image`, `submit_feedback` with an optional https link or uploaded image, public lists return the image key, orphan count includes the new bucket. See [../content-images.md](../content-images.md). Not applied. |
+| 23 | `20261022090001_submission_gateway.sql` | Submission gateway (audit SR-01/03/04, [../submission-gateway.md](../submission-gateway.md)): server-side rate limiter (`private.rate_limit_counters`, `gateway_rate_limit_hit`, service role only); the four public submit functions and the school-image pre-check become gateway-only (no `anon`/`authenticated` EXECUTE); `submit_feedback` loses `p_image_url` (old values kept, never written or returned again); `list_approved_feedback` no longer returns `image_url`; all client Storage INSERT policies dropped (public and administrator uploads are stored by the gateway after server-side validation). Must be applied together with deploying the Edge Function. Not applied. |
 | 21 | `20261020090001_orphan_upload_counts.sql` | `admin_summary().storage` counts unregistered uploads in all three buckets (`byBucket`), counting only. Not applied. |
 | 13 | `20261012090001_phase3_public_uploads_and_admin_summary.sql` | Insert-only upload policies (fixed folder, random name, allowed extension) for the two private buckets; `submit_student` validates the uploaded photo; `submit_file_upload`; `admin_summary()` (counts only, admin only). |
 

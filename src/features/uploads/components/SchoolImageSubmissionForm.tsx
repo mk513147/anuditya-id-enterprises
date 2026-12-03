@@ -13,7 +13,8 @@ import { useImageQueue, type QueueRow } from '@/features/schools/useImageQueue'
 import { submitSchoolImage } from '@/features/schools/hooks'
 import { runBatch } from '@/features/schools/imageBatch'
 import { waMessages } from '@/lib/whatsapp'
-import { isRepositoryError } from '@/services/errors'
+import { useSubmissionTicket } from '@/features/verification/useSubmissionTicket'
+import { describeError, isRepositoryError } from '@/services/errors'
 import { CONTACT_PERSON_MAX } from '@/validations/fileSubmission'
 import { IMAGE_NOTE_MAX, schoolImageSubmissionSchema, type SchoolImageSubmissionValues } from '@/validations/schoolImage'
 import { SchoolSelect } from './SchoolSelect'
@@ -73,6 +74,8 @@ export function SchoolImageSubmissionForm() {
   const [batchAlert, setBatchAlert] = useState<string | null>(null)
   const [outcomes, setOutcomes] = useState<Outcome[] | null>(null)
   const q = useImageQueue({ locked: running })
+  // One security check covers the whole batch (the server issues a ticket valid for the batch and its retries).
+  const verification = useSubmissionTicket('school-image')
 
   const { register, handleSubmit, setError, reset, formState: { errors } } = useForm<SchoolImageSubmissionValues>({
     resolver: zodResolver(schoolImageSubmissionSchema),
@@ -111,19 +114,32 @@ export function SchoolImageSubmissionForm() {
     const ctrl = new AbortController()
     abort.current = ctrl
     let unavailable = false
+    // The security check expired / was refused, or too many submissions: the rest of the batch stops (kept for a retry).
+    let stopped: string | null = null
     // Track outcomes locally as well: the queue state is only visible on the next render.
     const status = new Map(q.queue.map((i) => [i.key, { status: i.status, message: i.message }]))
     try {
-      const input = { schoolId: v.schoolId, contactPerson: v.contactPerson, contactDetails: v.contactDetails, note: v.note?.trim() || undefined }
+      let ticket: string | undefined
+      try {
+        ticket = await verification.getTicket()
+      } catch (e) {
+        setBatchAlert(describeError(e, 'Please complete the security check and try again.'))
+        return
+      }
+      const input = { schoolId: v.schoolId, contactPerson: v.contactPerson, contactDetails: v.contactDetails, note: v.note?.trim() || undefined, ticket }
       await runBatch(
         q.queue,
         async (file) => {
-          if (unavailable) throw new Error('skipped')
+          if (unavailable || stopped) throw new Error('skipped')
           try {
             return await submitSchoolImage(input, file)
           } catch (e) {
             if (isRepositoryError(e, 'school_unavailable')) {
               unavailable = true
+              ctrl.abort()
+            } else if (isRepositoryError(e, 'verification_failed') || isRepositoryError(e, 'rate_limited')) {
+              verification.onFailure(e)
+              stopped = e.message
               ctrl.abort()
             }
             throw e
@@ -144,10 +160,15 @@ export function SchoolImageSubmissionForm() {
       }
       const rows = q.queue.map((i) => ({ name: i.file.name, ...status.get(i.key)! }))
       const failed = rows.filter((r) => r.status === 'failed' || r.status === 'ready' || r.status === 'uploading').length
+      if (stopped) {
+        setBatchAlert(`${stopped} ${failed} image${failed === 1 ? ' was' : 's were'} not submitted and ${failed === 1 ? 'is' : 'are'} still in the list.`)
+        return
+      }
       if (failed) {
         setBatchAlert(`${failed} image${failed === 1 ? ' was' : 's were'} not submitted. They are still in the list: press “Retry” to send only those.`)
         return
       }
+      verification.done()
       finish(rows)
     } finally {
       setRunning(false)
@@ -222,6 +243,8 @@ export function SchoolImageSubmissionForm() {
         Your images and contact details will be reviewed by AnudityaID's administrator, who may contact you about this submission.
       </p>
 
+      <div className="mt-4">{verification.widget}</div>
+
       {batchAlert && !running && (
         <div role="alert" className="mt-4 rounded-2xl border border-destructive/30 bg-red-50 p-4 sm:p-5">
           <div ref={alertRef} tabIndex={-1} className="flex items-start gap-2 font-semibold text-destructive outline-none">
@@ -236,7 +259,7 @@ export function SchoolImageSubmissionForm() {
       )}
 
       <div className="mt-5 flex flex-wrap gap-2">
-        <Button type="submit" size="lg" className="h-12 w-full sm:w-auto" disabled={running}>
+        <Button type="submit" size="lg" className="h-12 w-full sm:w-auto" disabled={running || !verification.configured}>
           {running ? <Loader2 className="animate-spin" aria-hidden /> : retryOnly ? <RotateCcw aria-hidden /> : allSent ? <CheckCircle2 aria-hidden /> : <Send aria-hidden />}
           {running ? 'Submitting images…' : retryOnly ? `Retry ${q.count('failed')} failed` : allSent ? 'Finish' : 'Submit Images'}
         </Button>

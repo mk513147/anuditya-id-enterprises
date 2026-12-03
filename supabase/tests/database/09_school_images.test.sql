@@ -1,6 +1,6 @@
 -- School images (migration 20261014090001): private bucket, administrator-only upload and registration, one primary image.
 begin;
-select plan(41);
+select plan(42);
 
 insert into auth.users (id, email) values
   ('a0000000-0000-0000-0000-000000000001', 'admin@example.invalid'),
@@ -38,6 +38,11 @@ reset role;
 -- ------------------------------------------------------------------ the administrator: upload
 select set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
 set local role authenticated;
+-- Since migration 20261022090001 the administrator's images are uploaded by the gateway (service_role) after server-side
+-- validation; a direct upload with the administrator's own session is refused.
+select throws_ok($$insert into storage.objects (bucket_id, name, metadata) values ('school-images', 'schools/d0000000-0000-4000-8000-000000000001/12121212-1212-4121-8121-121212121212.jpg', '{"size": 1000, "mimetype": "image/jpeg"}')$$,
+  '42501', null, 'the administrator can no longer upload directly (gateway only)');
+set local role service_role; -- the gateway
 select lives_ok($$insert into storage.objects (bucket_id, name, metadata) values
   ('school-images', 'schools/d0000000-0000-4000-8000-000000000001/11111111-1111-4111-8111-111111111111.jpg', '{"size": 1000, "mimetype": "image/jpeg"}'),
   ('school-images', 'schools/d0000000-0000-4000-8000-000000000001/22222222-2222-4222-8222-222222222222.png', '{"size": 2000, "mimetype": "image/png"}'),
@@ -47,7 +52,8 @@ select lives_ok($$insert into storage.objects (bucket_id, name, metadata) values
   ('school-images', 'schools/d0000000-0000-4000-8000-000000000001/66666666-6666-4666-8666-666666666666.jpg', '{"size": 10, "mimetype": "image/png"}'),
   ('school-images', 'schools/d0000000-0000-4000-8000-000000000001/77777777-7777-4777-8777-777777777777.jpg', '{"size": 6000000, "mimetype": "image/jpeg"}'),
   ('school-images', 'schools/d0000000-0000-4000-8000-000000000002/88888888-8888-4888-8888-888888888888.jpg', '{"size": 10, "mimetype": "image/jpeg"}')$$,
-  'the administrator uploads images into schools/<school id>/<random name>');
+  'the gateway stores the validated images in schools/<school id>/<random name>');
+set local role authenticated; -- registration still runs as the administrator (is_admin() is checked)
 select throws_ok($$insert into storage.objects (bucket_id, name) values ('school-images', 'logo.jpg')$$, '42501', null, 'not outside the schools/<id>/ folder');
 select throws_ok($$insert into storage.objects (bucket_id, name) values ('school-images', 'schools/d0000000-0000-4000-8000-000000000001/99999999-9999-4999-8999-999999999999.svg')$$,
   '42501', null, 'not an SVG');

@@ -5,7 +5,7 @@ select plan(17);
 insert into public.schools (id, name, slug, code, contact_person, phone, is_active) values
   ('d0000000-0000-0000-0000-0000000000c1', 'Retry School', 'retry-school', 'RTY-001', 'Test Person', '9000000001', true);
 
-set local role anon;
+set local role service_role; -- the gateway (migration 20261022090001)
 select set_config('request.jwt.claims', '', true);
 insert into storage.objects (bucket_id, name, metadata) values
   ('student-photos', 'submissions/c1111111-1111-4111-8111-111111111111.jpg', '{"size": 1000, "mimetype": "image/jpeg"}'),
@@ -26,7 +26,7 @@ select lives_ok($$select * from public.submit_student('d0000000-0000-0000-0000-0
 reset role;
 select is((select count(*)::int from public.students where school_id = 'd0000000-0000-0000-0000-0000000000c1' and photo_path is not null), 1, 'exactly one student record exists for the retried submission');
 update public.schools set is_active = false where id = 'd0000000-0000-0000-0000-0000000000c1';
-set local role anon;
+set local role service_role; -- the gateway (migration 20261022090001)
 select is((select reference_no from public.submit_student('d0000000-0000-0000-0000-0000000000c1', 'Retry Student', 'F Name', 'M Name', date '2012-01-01', 'Class 6', 'A', '1', 'ADM-R1',
     '1 Sample Road, Demo Town', '9000000011', null, null, null, null, null, 'submissions/c1111111-1111-4111-8111-111111111111.jpg')),
   (select reference_no from first_ref), 'a retry still gets its original answer after the school was deactivated');
@@ -34,7 +34,7 @@ select throws_ok($$select * from public.submit_student('d0000000-0000-0000-0000-
     '1 Sample Road, Demo Town', '9000000013')$$, 'P0001', 'school_unavailable', '...while a new submission to the closed school is refused');
 reset role;
 update public.schools set is_active = true where id = 'd0000000-0000-0000-0000-0000000000c1';
-set local role anon;
+set local role service_role; -- the gateway (migration 20261022090001)
 
 -- ------------------------------------------------------------------ school file
 create temp table first_file on commit drop as
@@ -48,7 +48,7 @@ select throws_ok($$select * from public.submit_school_file('d0000000-0000-0000-0
   '23505', null, 'a DIFFERENT submission presenting the same object is still refused');
 reset role;
 select is((select count(*)::int from public.uploaded_files where storage_path = 'incoming/c2222222-2222-4222-8222-222222222222.csv'), 1, 'exactly one file record exists');
-set local role anon;
+set local role service_role; -- the gateway (migration 20261022090001)
 
 -- ------------------------------------------------------------------ feedback
 create temp table fb on commit drop as
@@ -61,6 +61,7 @@ select isnt((select id from public.submit_feedback('Asha', null, 5, 'Very good w
   (select id from fb), 'a new request id is a new submission');
 select lives_ok($$select * from public.submit_feedback('Asha', null, 5, 'No request id at all.')$$, 'the old four-argument call still works');
 select lives_ok($$select * from public.submit_feedback('Asha', null, 5, 'No request id at all.')$$, '...and, without an id, each call is a new submission (as before)');
+set local role anon;
 select throws_ok($$select request_id from public.feedback$$, '42501', null, 'anon cannot read feedback or its request ids');
 reset role;
 select is((select count(*)::int from public.feedback where message in ('Very good work, thank you.', 'A different message entirely.', 'No request id at all.')), 4,

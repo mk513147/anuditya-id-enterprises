@@ -16,6 +16,11 @@ interface ImportMetaEnv {
   readonly VITE_DATA_SOURCE?: string
   /** Production builds use demo data only when this is exactly "true" (in addition to VITE_DATA_SOURCE=mock). */
   readonly VITE_ALLOW_DEMO_IN_PRODUCTION?: string
+  /**
+   * Cloudflare Turnstile SITE key (public by design). Required for live submissions: without it the public forms say
+   * submissions are unavailable. The matching SECRET key is a Supabase Edge Function secret and never a VITE_ variable.
+   */
+  readonly VITE_TURNSTILE_SITE_KEY?: string
 }
 
 interface ImportMeta {

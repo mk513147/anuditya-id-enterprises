@@ -1,5 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { AlertTriangle, Building2, Loader2, Send } from 'lucide-react'
+import { useState } from 'react'
 import { Controller, useForm, type UseFormRegisterReturn } from 'react-hook-form'
 import { FormField } from '@/components/shared/FormField'
 import { FormSection } from '@/components/shared/FormSection'
@@ -9,7 +10,8 @@ import { NativeSelect } from '@/components/ui/native-select'
 import { useActiveSchools } from '@/features/schools/hooks'
 import { waMessages } from '@/lib/whatsapp'
 import { useSingleFlight } from '@/hooks/useSingleFlight'
-import { isRepositoryError } from '@/services/errors'
+import { useSubmissionTicket } from '@/features/verification/useSubmissionTicket'
+import { describeError, isRepositoryError } from '@/services/errors'
 import type { School, StudentSubmissionResult } from '@/types'
 import { studentSchema, toStudentFields, type StudentFormValues } from '@/validations/student'
 import { useSubmitStudent } from '../hooks'
@@ -63,6 +65,9 @@ function SchoolSelect({ error, field }: { error?: string; field: UseFormRegister
 
 export function StudentForm({ school, onSubmitted }: Props) {
   const submit = useSubmitStudent()
+  const verification = useSubmissionTicket('student')
+  // Refusals not about one field: the security check, too many submissions, submissions unavailable.
+  const [formError, setFormError] = useState<string | null>(null)
   const {
     register, control, handleSubmit, trigger, setError,
     formState: { errors, isSubmitting, submitCount },
@@ -78,10 +83,15 @@ export function StudentForm({ school, onSubmitted }: Props) {
 
   const singleFlight = useSingleFlight() // synchronous: a fast double click (or Try Again during a request) sends once
   const onSubmit = handleSubmit((v) => singleFlight(async () => {
+    setFormError(null)
     try {
-      const result = await submit.mutateAsync({ schoolId: v.schoolId, ...toStudentFields(v), photo: v.photo })
+      const ticket = await verification.getTicket()
+      const result = await submit.mutateAsync({ schoolId: v.schoolId, ...toStudentFields(v), photo: v.photo, ticket })
+      verification.done()
       onSubmitted(result)
     } catch (e) {
+      verification.onFailure(e)
+      if (isRepositoryError(e, 'verification_failed') || isRepositoryError(e, 'rate_limited') || isRepositoryError(e, 'not_configured')) setFormError(describeError(e, 'Please try again.'))
       // A photo that is not really a JPG/PNG (or is damaged) is shown on the photo field, not as a general failure.
       if (isRepositoryError(e, 'invalid_input') && e.fieldErrors?.photo) setError('photo', { message: e.fieldErrors.photo }, { shouldFocus: true })
       // Otherwise surfaced via submit.isError below; the entered data stays in the form so the user can retry.
@@ -149,7 +159,13 @@ export function StudentForm({ school, onSubmitted }: Props) {
         </p>
       )}
 
-      {submit.isError && !busy && !photoRejected && (
+      {verification.widget}
+
+      {formError && !busy && (
+        <p role="alert" className="rounded-xl border border-destructive/30 bg-red-50 p-3 text-sm text-destructive" data-testid="student-form-error">{formError}</p>
+      )}
+
+      {submit.isError && !busy && !photoRejected && !formError && (
         <div role="alert" className="rounded-xl border border-destructive/30 bg-red-50 p-4">
           <p className="flex items-start gap-2 font-semibold text-destructive">
             <AlertTriangle className="mt-0.5 size-5 shrink-0" aria-hidden />
@@ -169,7 +185,7 @@ export function StudentForm({ school, onSubmitted }: Props) {
         </div>
       )}
 
-      <Button type="submit" size="lg" disabled={busy} className="w-full sm:w-auto sm:min-w-56">
+      <Button type="submit" size="lg" disabled={busy || !verification.configured} className="w-full sm:w-auto sm:min-w-56">
         {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Send aria-hidden />}
         {busy ? 'Submitting…' : 'Submit Form'}
       </Button>

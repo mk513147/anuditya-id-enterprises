@@ -6,6 +6,7 @@ import { mockFileRepository } from './files'
 import { mockOrderRepository } from './orders'
 import { mockSchoolRepository } from './schools'
 import { mockStudentRepository } from './students'
+import { mockVerificationRepository } from './verification'
 
 /** Every in-memory demo repository, in the same shape as createSupabaseRepositories() returns. */
 export const demoRepositories = {
@@ -17,4 +18,5 @@ export const demoRepositories = {
   fileRepository: mockFileRepository,
   schoolRepository: mockSchoolRepository,
   dashboardRepository: mockDashboardRepository,
+  verificationRepository: mockVerificationRepository,
 }

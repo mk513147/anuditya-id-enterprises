@@ -12,10 +12,16 @@ insert into public.schools (id, name, slug, code, contact_person, phone) values
 -- ------------------------------------------------------------------ anonymous uploads: insert-only, fixed folder, random name
 set local role anon;
 select set_config('request.jwt.claims', '', true);
-select lives_ok($$insert into storage.objects (bucket_id, name, metadata) values ('student-photos', 'submissions/11111111-1111-4111-8111-111111111111.jpg', '{"size": 1000, "mimetype": "image/jpeg"}')$$,
-  'anon can upload a photo to submissions/<uuid>.jpg');
-select lives_ok($$insert into storage.objects (bucket_id, name, metadata) values ('school-uploads', 'incoming/22222222-2222-4222-8222-222222222222.csv', '{"size": 2048, "mimetype": "text/csv"}')$$,
-  'anon can upload a spreadsheet to incoming/<uuid>.csv');
+-- Since migration 20261022090001 visitors upload only through the gateway, which stores objects with the service role.
+select throws_ok($$insert into storage.objects (bucket_id, name, metadata) values ('student-photos', 'submissions/11111111-1111-4111-8111-111111111111.jpg', '{"size": 1000, "mimetype": "image/jpeg"}')$$,
+  '42501', null, 'anon can no longer upload a photo directly (gateway only)');
+select throws_ok($$insert into storage.objects (bucket_id, name, metadata) values ('school-uploads', 'incoming/22222222-2222-4222-8222-222222222222.csv', '{"size": 2048, "mimetype": "text/csv"}')$$,
+  '42501', null, 'anon can no longer upload a spreadsheet directly (gateway only)');
+set local role service_role; -- the gateway stores the validated uploads
+insert into storage.objects (bucket_id, name, metadata) values
+  ('student-photos', 'submissions/11111111-1111-4111-8111-111111111111.jpg', '{"size": 1000, "mimetype": "image/jpeg"}'),
+  ('school-uploads', 'incoming/22222222-2222-4222-8222-222222222222.csv', '{"size": 2048, "mimetype": "text/csv"}');
+set local role anon;
 select throws_ok($$insert into storage.objects (bucket_id, name) values ('student-photos', 'evil.jpg')$$, '42501', null, 'anon cannot upload a photo outside submissions/');
 select throws_ok($$insert into storage.objects (bucket_id, name) values ('student-photos', 'submissions/not-a-uuid.jpg')$$, '42501', null, 'anon cannot choose a predictable name');
 select throws_ok($$insert into storage.objects (bucket_id, name) values ('student-photos', 'submissions/11111111-1111-4111-8111-111111111112.svg')$$, '42501', null, 'anon cannot upload a photo with another extension');
@@ -49,7 +55,7 @@ reset role;
 select is((select storage_state || '|' || storage_bucket || '|' || size_bytes from public.uploaded_files), 'stored|school-uploads|2048', 'the record says stored, with the real bucket and the size reported by storage');
 
 -- ------------------------------------------------------------------ submitting a student with a photo
-set local role anon;
+set local role service_role; -- the gateway calls submit_student
 select is((select reference_no ~ '^ANU-' from public.submit_student('d0000000-0000-0000-0000-000000000001', 'Photo Student', 'F Name', 'M Name', date '2012-01-01', 'Class 6', 'A', '1', 'ADM-P1', '1 Sample Road, Demo Town', '9000000011', null, null, null, null, null,
   'submissions/11111111-1111-4111-8111-111111111111.jpg')), true, 'a submission with a real uploaded photo succeeds');
 select throws_ok($$select * from public.submit_student('d0000000-0000-0000-0000-000000000001', 'Second Student', 'F Name', 'M Name', date '2012-01-01', 'Class 6', 'A', '2', 'ADM-P2', '1 Sample Road, Demo Town', '9000000012', null, null, null, null, null,
@@ -65,7 +71,7 @@ insert into storage.objects (bucket_id, name, metadata) values ('student-photos'
 insert into storage.objects (bucket_id, name, metadata) values ('student-photos', 'submissions/77777777-7777-4777-8777-777777777777.jpg', '{"size": 100, "mimetype": "application/pdf"}');
 insert into storage.objects (bucket_id, name, metadata) values ('student-photos', 'submissions/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg', null);
 insert into storage.objects (bucket_id, name, metadata) values ('student-photos', 'submissions/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jpg', '{"size": 100}');
-set local role anon;
+set local role service_role; -- the gateway calls submit_student
 select throws_ok($$select * from public.submit_student('d0000000-0000-0000-0000-000000000001', 'Big Photo', 'F Name', 'M Name', date '2012-01-01', 'Class 6', 'A', '6', 'ADM-P6', '1 Sample Road, Demo Town', '9000000016', null, null, null, null, null,
   'submissions/66666666-6666-4666-8666-666666666666.png')$$, '22023', 'invalid_photo', 'a photo over 2 MB (as reported by storage) is refused');
 select throws_ok($$select * from public.submit_student('d0000000-0000-0000-0000-000000000001', 'Wrong Type', 'F Name', 'M Name', date '2012-01-01', 'Class 6', 'A', '7', 'ADM-P7', '1 Sample Road, Demo Town', '9000000017', null, null, null, null, null,

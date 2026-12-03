@@ -11,9 +11,10 @@ insert into public.schools (id, name, slug, code, contact_person, phone, is_acti
 
 -- A registered school image (referenced), and objects nobody references: old ones count, a fresh one does not.
 select set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
-set local role authenticated;
+set local role service_role; -- the gateway stores the validated upload (migration 20261022090001)
 insert into storage.objects (bucket_id, name, metadata) values
   ('school-images', 'schools/d0000000-0000-4000-8000-0000000000b1/b1111111-1111-4111-8111-111111111111.jpg', '{"size": 100, "mimetype": "image/jpeg"}');
+set local role authenticated;
 select * from public.admin_register_school_image('d0000000-0000-4000-8000-0000000000b1',
   'schools/d0000000-0000-4000-8000-0000000000b1/b1111111-1111-4111-8111-111111111111.jpg', 'gate.jpg', repeat('b', 64));
 reset role;

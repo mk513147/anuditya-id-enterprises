@@ -1,4 +1,4 @@
-import { FileX } from 'lucide-react'
+import { Download, FileX, ImageIcon } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/admin/ConfirmDialog'
@@ -7,8 +7,12 @@ import { StarRating } from '@/components/shared/StarRating'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useSingleFlight } from '@/hooks/useSingleFlight'
-import { formatDate, formatDateTime } from '@/lib/format'
-import { isRepositoryError } from '@/services/errors'
+import { downloadBlob } from '@/lib/download'
+import { formatBytes, formatDate, formatDateTime } from '@/lib/format'
+import { safeEntryName } from '@/lib/imageZipExport'
+import { sniffImage } from '@/validations/imageSignature'
+import { feedbackRepository } from '@/services'
+import { describeError, isRepositoryError } from '@/services/errors'
 import type { Feedback } from '@/types'
 import { useAdminFeedbackItem, useSetFeedbackStatus } from '../adminHooks'
 import { FeedbackStatusBadge } from './FeedbackStatusBadge'
@@ -42,7 +46,61 @@ export function FeedbackDetails({ feedback }: { feedback: Feedback }) {
         <figcaption className="text-xs font-medium text-muted-ink">Message</figcaption>
         <blockquote className="mt-1 whitespace-pre-wrap text-[15px] leading-relaxed text-ink [overflow-wrap:anywhere]">{feedback.message}</blockquote>
       </figure>
+      <FeedbackImage feedback={feedback} />
     </div>
+  )
+}
+
+/**
+ * The visitor's photo, if any. An uploaded image is private (this link works for the administrator only and expires); it
+ * becomes visible on the website only while the feedback is approved. An image LINK from older feedback (links are no
+ * longer accepted) is shown as text only: it is never loaded, here or on the website.
+ */
+function FeedbackImage({ feedback }: { feedback: Feedback }) {
+  const [downloading, setDownloading] = useState(false)
+  const img = feedback.uploadedImage
+  if (!img && !feedback.legacyImageLink) return null
+  const visibility = feedback.status === 'approved' ? 'Shown on the website (approved).' : 'Private: not shown on the website unless approved.'
+
+  const download = async () => {
+    if (!img) return
+    setDownloading(true)
+    try {
+      const blob = await feedbackRepository.downloadUploadedImage(feedback.id)
+      if (!blob) return void toast.error('This image no longer exists.')
+      // The saved file's type and extension come from its actual bytes, never from the stored label or the name.
+      const bytes = new Uint8Array(await blob.arrayBuffer())
+      const type = sniffImage(bytes.subarray(0, 16))
+      if (!type) return void toast.error('The stored file is not a JPEG, PNG or WebP image, so it was not downloaded.')
+      downloadBlob(safeEntryName(img.originalName ?? 'image', type.mime).name, new Blob([bytes], { type: type.mime }))
+    } catch (e) {
+      toast.error(describeError(e, 'The image could not be downloaded.'))
+    } finally {
+      setDownloading(false)
+    }
+  }
+
+  return (
+    <section aria-label="Photo" className="rounded-xl border p-3" data-testid="feedback-image">
+      <p className="flex items-center gap-2 text-xs font-medium text-muted-ink"><ImageIcon className="size-4" aria-hidden /> Photo · {visibility}</p>
+      {img ? (
+        <div className="mt-2 flex flex-col gap-3 sm:flex-row sm:items-center">
+          <img src={img.url} alt={`Photo sent by ${feedback.name}`} className="aspect-[4/3] w-full rounded-lg border bg-surface object-cover sm:w-48" />
+          <div className="min-w-0 text-sm">
+            <p className="font-semibold text-navy-900 [overflow-wrap:anywhere]">{img.originalName ?? 'Uploaded image'}</p>
+            <p className="text-xs text-muted-ink">{[img.sizeBytes !== undefined && formatBytes(img.sizeBytes), img.uploadedAt && formatDateTime(img.uploadedAt)].filter(Boolean).join(' · ')}</p>
+            <Button type="button" variant="outline" size="sm" className="mt-2 h-9" disabled={downloading} onClick={() => void download()}>
+              <Download aria-hidden /> Download
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-2 text-sm" data-testid="legacy-image-link">
+          <p className="text-ink [overflow-wrap:anywhere]">Image link sent with older feedback: <span className="font-mono text-xs">{feedback.legacyImageLink}</span></p>
+          <p className="mt-1 text-xs text-muted-ink">Image links are no longer accepted. This one is never loaded or shown on the website.</p>
+        </div>
+      )}
+    </section>
   )
 }
 

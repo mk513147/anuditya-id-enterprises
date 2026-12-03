@@ -16,3 +16,28 @@ export function sniffImage(head: Uint8Array): SchoolImageType | null {
   if (at([0x52, 0x49, 0x46, 0x46]) && at([0x57, 0x45, 0x42, 0x50], 8)) return IMAGE_TYPE_BY_EXT.webp
   return null
 }
+
+/** Shown when a JPEG uses CMYK colours (print-ready files). The same rule is enforced on the server. */
+export const CMYK_MESSAGE = 'This JPG uses CMYK colours (a print-ready file), which cannot be accepted. Please save or export it as an RGB (sRGB) JPG or PNG and upload that copy; your original file is not changed.'
+
+/**
+ * True when a JPEG's frame header declares 4 colour components (CMYK / YCCK). Only the header is read: the file is
+ * neither changed nor converted. Returns false for anything that is not a parseable JPEG (other checks handle those).
+ */
+export function isCmykJpeg(b: Uint8Array): boolean {
+  if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return false
+  let i = 2
+  while (i + 9 < b.length) {
+    if (b[i] !== 0xff) return false
+    const m = b[i + 1]
+    if (m === 0xff) { i++; continue }
+    if (m === 0xd9 || m === 0xda) return false // reached the image data without a 4-component frame
+    if ((m >= 0xd0 && m <= 0xd7) || m === 0x01) { i += 2; continue }
+    const len = (b[i + 2] << 8) | b[i + 3]
+    if (len < 2) return false
+    const isFrame = m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc
+    if (isFrame) return b[i + 9] === 4
+    i += 2 + len
+  }
+  return false
+}

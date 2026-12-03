@@ -32,6 +32,12 @@ const STUDENT_ROW = {
   updated_at: '2026-10-01T10:00:00Z', archived_at: null, approval_status: 'pending', reviewed_at: null, school: { name: 'S', code: 'S-1', is_active: true },
 }
 
+const fields = (c: RecordedCall) => (c.args as { fields: Record<string, unknown> }).fields
+/** A refusal as the gateway sends it (HTTP error with a JSON body), as supabase-js reports it. */
+const gatewayError = (error: string, status: number, extra: Record<string, unknown> = {}) =>
+  ({ error: { name: 'FunctionsHttpError', context: new Response(JSON.stringify({ error, message: `${error}: gateway wording`, ...extra }), { status }) } })
+const offline = { error: { name: 'FunctionsFetchError', context: new Error('Failed to fetch') } }
+
 function setup(responder?: Responder) {
   const fake = createFakeClient(responder)
   return { ...fake, repos: createSupabaseRepositories(fake.client) }
@@ -156,19 +162,23 @@ describe('public operations use only the intended database functions', () => {
     ])
   })
 
-  it('feedback is submitted through submit_feedback and is always pending', async () => {
-    const { repos, calls } = setup(() => ({ data: [{ id: UUID, status: 'pending' }] }))
-    expect(await repos.feedbackRepository.submit({ name: ' A ', rating: 5, message: ' Very good work ', organization: '' })).toEqual({ id: UUID, status: 'pending' })
-    expect(calls[0]).toMatchObject({ kind: 'rpc', target: 'submit_feedback', args: { p_name: 'A', p_organization: null, p_rating: 5, p_message: 'Very good work' } })
-    expect(isRepositoryError(await rejection(repos.feedbackRepository.submit({ name: 'A', rating: 9 as never, message: 'x' })), 'invalid_input')).toBe(true)
+  it('feedback is submitted through the gateway (never a database function from the browser) and is always pending', async () => {
+    const { repos, calls } = setup(() => ({ data: { id: UUID, status: 'pending' } }))
+    expect(await repos.feedbackRepository.submit({ name: ' A ', rating: 5, message: ' Very good work ', organization: '', ticket: 'T' })).toEqual({ id: UUID, status: 'pending' })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({ kind: 'invoke', target: 'submissions' })
+    expect(fields(calls[0])).toMatchObject({ action: 'feedback', ticket: 'T', name: 'A', organization: '', rating: '5', message: 'Very good work' })
+    expect(Object.keys(fields(calls[0])).some((k) => /status/i.test(k))).toBe(false)
+    expect(isRepositoryError(await rejection(repos.feedbackRepository.submit({ name: 'A', rating: 9 as never, message: 'x', ticket: 'T' })), 'invalid_input')).toBe(true)
   })
 
-  it('feedback: the attempt id is sent so a retry is answered with the original row (F-24); a malformed id is never sent', async () => {
-    const { repos, calls } = setup(() => ({ data: [{ id: UUID, status: 'pending' }] }))
-    await repos.feedbackRepository.submit({ name: 'A', rating: 5, message: 'Very good work', requestId: UUID2 })
-    await repos.feedbackRepository.submit({ name: 'A', rating: 5, message: 'Very good work', requestId: 'not-a-uuid' })
-    await repos.feedbackRepository.submit({ name: 'A', rating: 5, message: 'Very good work' })
-    expect(calls.map((c) => (c.args as { p_request_id: unknown }).p_request_id)).toEqual([UUID2, null, null])
+  it('feedback: the attempt id is sent so a retry is answered with the original row (F-24); a malformed id is replaced', async () => {
+    const { repos, calls } = setup(() => ({ data: { id: UUID, status: 'pending' } }))
+    await repos.feedbackRepository.submit({ name: 'A', rating: 5, message: 'Very good work', requestId: UUID2, ticket: 'T' })
+    await repos.feedbackRepository.submit({ name: 'A', rating: 5, message: 'Very good work', requestId: 'not-a-uuid', ticket: 'T' })
+    const ids = calls.map((c) => fields(c).requestId)
+    expect(ids[0]).toBe(UUID2)
+    expect(ids[1]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
   })
 })
 
@@ -218,79 +228,73 @@ describe('student submission and photo storage', () => {
     admissionNo: 'ADM-1', address: '1 Sample Road, Demo Town', mobile: '9000000001', photo,
   }
 
-  it('uploads the photo privately under a random name, then submits through submit_student with that path', async () => {
-    const { repos, calls } = setup((c) => (c.kind === 'rpc' ? { data: [{ reference_no: 'ANU-2026-00009', submitted_at: 'now', school_name: 'S' }] } : undefined))
-    expect(await repos.studentRepository.submit(submission)).toEqual({ referenceNo: 'ANU-2026-00009', submittedAt: 'now', schoolName: 'S' })
-    const [upload, rpc] = calls
-    expect(upload.kind).toBe('upload')
-    expect(upload.target).toBe('student-photos')
-    const { path, options } = upload.args as { path: string; options: { upsert: boolean; contentType: string } }
-    expect(path).toMatch(/^submissions\/[0-9a-f-]{36}\.jpg$/)
-    expect(path).not.toContain('child')
-    expect(options).toMatchObject({ upsert: false, contentType: 'image/jpeg' })
-    expect(rpc).toMatchObject({ kind: 'rpc', target: 'submit_student' })
-    expect((rpc.args as Record<string, unknown>).p_photo_path).toBe(path)
-    expect(Object.keys(rpc.args as object)).not.toContain('p_approval_status') // the browser cannot choose the review state
+  const OK = { data: { referenceNo: 'ANU-2026-00009', submittedAt: 'now', schoolName: 'S' } }
+
+  it('sends the cleaned photo and the details to the gateway with the ticket; the browser never uploads or calls submit_student', async () => {
+    const { repos, calls } = setup(() => OK)
+    expect(await repos.studentRepository.submit({ ...submission, ticket: 'T' })).toEqual({ referenceNo: 'ANU-2026-00009', submittedAt: 'now', schoolName: 'S' })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({ kind: 'invoke', target: 'submissions' })
+    const f = fields(calls[0])
+    expect(f).toMatchObject({ action: 'student', ticket: 'T', schoolId: UUID2, name: 'Test Student', admissionNo: 'ADM-1', mobile: '9000000001' })
+    expect(f.requestId).toMatch(/^[0-9a-f-]{36}$/)
+    expect((f.photo as File).name).toBe('photo.jpg') // the original file name (here "my child") is never sent
+    expect(Object.keys(f).some((k) => /status|path|approval/i.test(k))).toBe(false) // the browser cannot choose the review state or a path
   })
 
-  it('refuses a photo whose bytes are not a JPEG/PNG before anything is uploaded; the stored type comes from the bytes (regression)', async () => {
-    const { repos, calls } = setup((c) => (c.kind === 'rpc' ? { data: [{ reference_no: 'ANU-2026-00009', submitted_at: 'now', school_name: 'S' }] } : undefined))
+  it('refuses a photo whose bytes are not a JPEG/PNG before anything is sent; the type comes from the bytes (regression)', async () => {
+    const { repos, calls } = setup(() => OK)
     for (const fake of [new File(['<svg onload=alert(1)>'], 'cat.jpg', { type: 'image/jpeg' }), new File([new Uint8Array([1, 2, 3])], 'p.png', { type: 'image/png' })]) {
-      const e = await rejection(repos.studentRepository.submit({ ...submission, photo: fake }))
+      const e = await rejection(repos.studentRepository.submit({ ...submission, photo: fake, ticket: 'T' }))
       expect(isRepositoryError(e, 'invalid_input') && !!e.fieldErrors?.photo, fake.name).toBe(true)
     }
     expect(calls).toHaveLength(0)
-    // A real PNG named .jpg is stored as PNG (the extension and type never disagree with the content).
     const png = new File([pngFile([1]) as BlobPart], 'photo.jpg', { type: 'image/jpeg' })
-    await repos.studentRepository.submit({ ...submission, photo: png })
-    const up = calls.find((c) => c.kind === 'upload')!.args as { path: string; options: { contentType: string } }
-    expect([up.path.slice(-4), up.options.contentType]).toEqual(['.png', 'image/png'])
+    await repos.studentRepository.submit({ ...submission, photo: png, ticket: 'T' })
+    const sent = fields(calls[0]).photo as File
+    expect([sent.name, sent.type]).toEqual(['photo.png', 'image/png'])
   })
 
-  it('a retry after a lost response reuses the uploaded photo, so the database can answer with the original record (F-24)', async () => {
+  it('a retry after a lost response reuses the request id, so the gateway and database answer with the original record (F-24)', async () => {
     let n = 0
-    const { repos, calls } = setup((c) => {
-      if (c.kind !== 'rpc') return undefined
-      n += 1
-      return n === 1 ? { error: { code: '', message: 'TypeError: Failed to fetch' } } : { data: [{ reference_no: 'ANU-2026-00009', submitted_at: 'now', school_name: 'S' }] }
-    })
+    const { repos, calls } = setup(() => (++n === 1 ? offline : OK))
     const file = new File([jpegFile([9]) as BlobPart], 'p.jpg', { type: 'image/jpeg' })
-    expect(isRepositoryError(await rejection(repos.studentRepository.submit({ ...submission, photo: file })), 'network')).toBe(true)
-    expect((await repos.studentRepository.submit({ ...submission, photo: file })).referenceNo).toBe('ANU-2026-00009')
-    expect(calls.filter((c) => c.kind === 'upload')).toHaveLength(1) // one object, not two
-    const paths = calls.filter((c) => c.kind === 'rpc').map((c) => (c.args as { p_photo_path: string }).p_photo_path)
-    expect(paths[0]).toBe(paths[1])
-    // After success the next submission with that file starts fresh.
-    await repos.studentRepository.submit({ ...submission, photo: file })
-    expect(calls.filter((c) => c.kind === 'upload')).toHaveLength(2)
+    expect(isRepositoryError(await rejection(repos.studentRepository.submit({ ...submission, photo: file, ticket: 'T' })), 'network')).toBe(true)
+    expect((await repos.studentRepository.submit({ ...submission, photo: file, ticket: 'T' })).referenceNo).toBe('ANU-2026-00009')
+    const ids = calls.map((c) => fields(c).requestId)
+    expect(ids[0]).toBe(ids[1])
+    // After success, or with changed details, a new attempt starts.
+    await repos.studentRepository.submit({ ...submission, photo: file, ticket: 'T' })
+    expect(fields(calls[2]).requestId).not.toBe(ids[0])
   })
 
-  it('a photo the database refuses for these details is not presented again on the next try', async () => {
+  it('details the server refused start a new attempt on the next try', async () => {
     let n = 0
-    const { repos, calls } = setup((c) => {
-      if (c.kind !== 'rpc') return undefined
-      n += 1
-      return n === 1 ? { error: { code: '22023', message: 'invalid_photo' } } : { data: [{ reference_no: 'ANU-2026-00010', submitted_at: 'now', school_name: 'S' }] }
-    })
+    const { repos, calls } = setup(() => (++n === 1 ? gatewayError('invalid_input', 400, { field: 'photo' }) : OK))
     const file = new File([jpegFile([7]) as BlobPart], 'p.jpg', { type: 'image/jpeg' })
-    await rejection(repos.studentRepository.submit({ ...submission, photo: file }))
-    await repos.studentRepository.submit({ ...submission, photo: file })
-    const paths = calls.filter((c) => c.kind === 'upload').map((c) => (c.args as { path: string }).path)
-    expect(paths).toHaveLength(2)
-    expect(paths[0]).not.toBe(paths[1])
+    const e = await rejection(repos.studentRepository.submit({ ...submission, photo: file, ticket: 'T' }))
+    expect(isRepositoryError(e, 'invalid_input') && e.fieldErrors?.photo).toBe('invalid_input: gateway wording')
+    await repos.studentRepository.submit({ ...submission, photo: file, ticket: 'T' })
+    expect(fields(calls[0]).requestId).not.toBe(fields(calls[1]).requestId)
   })
 
-  it('a failed upload stops before anything is submitted', async () => {
-    const { repos, calls } = setup((c) => (c.kind === 'upload' ? { error: { statusCode: '403', message: 'new row violates row-level security policy' } } : undefined))
-    expect(isRepositoryError(await rejection(repos.studentRepository.submit(submission)), 'permission_denied')).toBe(true)
-    expect(calls.map((c) => c.kind)).toEqual(['upload'])
+  it('without a ticket nothing is sent', async () => {
+    const { repos, calls } = setup(() => OK)
+    expect(isRepositoryError(await rejection(repos.studentRepository.submit(submission)), 'verification_failed')).toBe(true)
+    expect(calls).toHaveLength(0)
   })
 
-  it('maps the database refusing a photo or a closed school', async () => {
-    const closed = setup((c) => (c.kind === 'rpc' ? { error: { code: 'P0001', message: 'school_unavailable' } } : undefined))
-    expect(isRepositoryError(await rejection(closed.repos.studentRepository.submit(submission)), 'school_unavailable')).toBe(true)
-    const badPhoto = setup((c) => (c.kind === 'rpc' ? { error: { code: '22023', message: 'invalid_photo' } } : undefined))
-    expect(isRepositoryError(await rejection(badPhoto.repos.studentRepository.submit(submission)), 'invalid_input')).toBe(true)
+  it('maps the gateway refusals: closed school, refused check, rate limit, permission', async () => {
+    for (const [answer, code] of [
+      [gatewayError('school_unavailable', 422), 'school_unavailable'],
+      [gatewayError('verification_failed', 403), 'verification_failed'],
+      [gatewayError('rate_limited', 429), 'rate_limited'],
+      [gatewayError('not_configured', 503), 'not_configured'],
+      [gatewayError('something_new', 500), 'unknown'],
+    ] as const) {
+      const { repos } = setup(() => answer)
+      expect(isRepositoryError(await rejection(repos.studentRepository.submit({ ...submission, ticket: 'T' })), code), code).toBe(true)
+    }
   })
 
   it('the detail page gets the photo as a short-lived signed link, created on demand', async () => {
@@ -456,84 +460,61 @@ describe('files: school data submissions in private storage', () => {
     schoolId: UUID2, contactPerson: ' Asha Teacher ', contactDetails: '+91 98765 43210', category: 'student_data' as const,
     description: 'Student list for the 2026-27 session, Class 10, for ID card printing.',
   }
-  const REGISTERED = { reference_no: 'FILE-2026-00009', original_name: 'Class 9.csv', file_type: 'csv', size_bytes: 3, uploaded_at: 'now', school_name: 'S' }
   const csv = (name = 'Class 9.csv') => new File(['a,b'], name, { type: '' })
-  /** Active-school list contains the school; registration succeeds. */
-  const happy: Responder = (c) =>
-    c.target === 'list_active_schools' ? { data: [{ id: UUID2, name: 'S' }] } : c.target === 'submit_school_file' ? { data: [REGISTERED] } : undefined
+  const happy: Responder = (c) => (c.kind === 'invoke' ? { data: { referenceNo: 'FILE-2026-00009', originalName: 'Class 9.csv', type: 'csv', sizeBytes: 3, uploadedAt: 'now', schoolName: 'S' } } : undefined)
 
-  it('checks the school, uploads into incoming/<uuid>.<ext> with the bucket MIME type, then registers through submit_school_file', async () => {
+  it('sends the checked details and the file to the gateway with the ticket; the browser never uploads or registers', async () => {
     const progress: number[] = []
     const { repos, calls } = setup(happy)
-    expect(await repos.fileRepository.submit({ ...SUBMISSION, file: csv(), instructions: '  ' }, { onProgress: (p) => progress.push(p) })).toEqual({
+    expect(await repos.fileRepository.submit({ ...SUBMISSION, file: csv(), instructions: '  ', ticket: 'T' }, { onProgress: (p) => progress.push(p) })).toEqual({
       referenceNo: 'FILE-2026-00009', originalName: 'Class 9.csv', type: 'csv', sizeBytes: 3, uploadedAt: 'now', schoolName: 'S',
     })
-    expect(calls.map((c) => `${c.kind}:${c.target}`)).toEqual(['rpc:list_active_schools', 'upload:school-uploads', 'rpc:submit_school_file'])
-    const upload = calls[1].args as { path: string; options: { contentType: string; upsert: boolean } }
-    expect(upload.path).toMatch(/^incoming\/[0-9a-f-]{36}\.csv$/)
-    expect(upload.path).not.toContain('Class')
-    expect(upload.options).toMatchObject({ contentType: 'text/csv', upsert: false })
-    expect(calls[2].args).toEqual({
-      p_school_id: UUID2, p_contact_person: 'Asha Teacher', p_contact_details: '9876543210', p_category: 'student_data',
-      p_description: SUBMISSION.description, p_storage_path: upload.path, p_original_name: 'Class 9.csv', p_instructions: null,
+    expect(calls.map((c) => `${c.kind}:${c.target}`)).toEqual(['invoke:submissions'])
+    const f = fields(calls[0])
+    expect(f).toMatchObject({
+      action: 'school-file', ticket: 'T', schoolId: UUID2, contactPerson: 'Asha Teacher', contactDetails: '9876543210', category: 'student_data',
+      description: SUBMISSION.description, instructions: '',
     })
-    expect(Object.keys(calls[2].args as object).some((k) => /status|review|notes|bucket/.test(k))).toBe(false) // the browser cannot choose the review state
+    expect((f.file as File).name).toBe('Class 9.csv')
+    expect(Object.keys(f).some((k) => /status|review|notes|bucket|path/.test(k))).toBe(false) // the browser cannot choose the review state or a path
     expect(progress.at(-1)).toBe(100)
   })
 
   it('refuses invalid fields or a disallowed file before any request', async () => {
     const { repos, calls } = setup(happy)
     const exe = new File(['MZ'], 'virus.exe', { type: 'application/x-msdownload' })
-    let e = await rejection(repos.fileRepository.submit({ ...SUBMISSION, file: exe }, { onProgress: () => {} }))
+    let e = await rejection(repos.fileRepository.submit({ ...SUBMISSION, file: exe, ticket: 'T' }, { onProgress: () => {} }))
     expect(isRepositoryError(e, 'invalid_input')).toBe(true)
     expect((e as RepositoryError).fieldErrors).toHaveProperty('file')
-    e = await rejection(repos.fileRepository.submit({ ...SUBMISSION, contactDetails: 'nope', file: csv() }, { onProgress: () => {} }))
+    e = await rejection(repos.fileRepository.submit({ ...SUBMISSION, contactDetails: 'nope', file: csv(), ticket: 'T' }, { onProgress: () => {} }))
     expect((e as RepositoryError).fieldErrors).toHaveProperty('contactDetails')
-    e = await rejection(repos.fileRepository.submit({ ...SUBMISSION, file: new File(['not a zip'], 'fake.xlsx') }, { onProgress: () => {} }))
+    e = await rejection(repos.fileRepository.submit({ ...SUBMISSION, file: new File(['not a zip'], 'fake.xlsx'), ticket: 'T' }, { onProgress: () => {} }))
     expect((e as RepositoryError).fieldErrors).toHaveProperty('file')
+    expect(isRepositoryError(await rejection(repos.fileRepository.submit({ ...SUBMISSION, file: csv() }, { onProgress: () => {} })), 'verification_failed')).toBe(true)
     expect(calls).toHaveLength(0)
   })
 
-  it('an inactive school is refused before anything is uploaded', async () => {
-    const { repos, calls } = setup((c) => (c.target === 'list_active_schools' ? { data: [] } : undefined))
-    expect(isRepositoryError(await rejection(repos.fileRepository.submit({ ...SUBMISSION, file: csv() }, { onProgress: () => {} })), 'school_unavailable')).toBe(true)
-    expect(calls.map((c) => c.kind)).toEqual(['rpc'])
-  })
-
-  it('a storage failure stops before registration and is never reported as success', async () => {
-    const { repos, calls } = setup((c) => (c.kind === 'upload' ? { error: { statusCode: '413', message: 'Payload too large' } } : happy(c)))
-    expect(await rejection(repos.fileRepository.submit({ ...SUBMISSION, file: csv() }, { onProgress: () => {} }))).toBeInstanceOf(RepositoryError)
-    expect(calls.some((c) => c.target === 'submit_school_file')).toBe(false)
-  })
-
-  it('a registration failure after upload is an error; a retry re-registers the SAME object instead of uploading again', async () => {
+  it('a lost response is an error (never success); a retry with the same file and details reuses the request id', async () => {
     let fail = true
-    const { repos, calls } = setup((c) => {
-      if (c.target === 'submit_school_file' && fail) return { error: { code: '', message: 'TypeError: Failed to fetch' } }
-      return happy(c)
-    })
+    const { repos, calls } = setup((c) => (fail ? offline : happy(c)))
     const file = csv()
-    expect(isRepositoryError(await rejection(repos.fileRepository.submit({ ...SUBMISSION, file }, { onProgress: () => {} })), 'network')).toBe(true)
+    expect(isRepositoryError(await rejection(repos.fileRepository.submit({ ...SUBMISSION, file, ticket: 'T' }, { onProgress: () => {} })), 'network')).toBe(true)
     fail = false
-    await repos.fileRepository.submit({ ...SUBMISSION, file }, { onProgress: () => {} })
-    const uploads = calls.filter((c) => c.kind === 'upload')
-    const registrations = calls.filter((c) => c.target === 'submit_school_file').map((c) => (c.args as { p_storage_path: string }).p_storage_path)
-    expect(uploads).toHaveLength(1) // anonymous visitors cannot delete objects, so a retry must not leave a second copy
-    expect(registrations).toEqual([(uploads[0].args as { path: string }).path, (uploads[0].args as { path: string }).path])
-    // No cleanup is attempted from the browser: there is no delete call at all.
-    expect(calls.some((c) => c.ops.some((o) => /remove|delete/i.test(o.op)))).toBe(false)
+    await repos.fileRepository.submit({ ...SUBMISSION, file, ticket: 'T' }, { onProgress: () => {} })
+    expect(fields(calls[0]).requestId).toBe(fields(calls[1]).requestId)
   })
 
-  it('maps database refusals: closed school, invalid input, unconfirmed upload', async () => {
-    for (const [error, code] of [
-      [{ code: 'P0001', message: 'school_unavailable' }, 'school_unavailable'],
-      [{ code: '22023', message: 'invalid_input' }, 'invalid_input'],
-      [{ code: '22023', message: 'invalid_file' }, 'invalid_input'],
-      [{ code: 'P0001', message: 'file_not_uploaded' }, 'unknown'],
-      [{ code: '42501', message: 'permission denied for function submit_school_file' }, 'permission_denied'],
+  it('maps gateway refusals: closed school, invalid file (on the file field), refused check, rate limit', async () => {
+    for (const [answer, code] of [
+      [gatewayError('school_unavailable', 422), 'school_unavailable'],
+      [gatewayError('invalid_input', 400, { field: 'file' }), 'invalid_input'],
+      [gatewayError('verification_failed', 403), 'verification_failed'],
+      [gatewayError('rate_limited', 429), 'rate_limited'],
     ] as const) {
-      const { repos } = setup((c) => (c.target === 'submit_school_file' ? { error } : happy(c)))
-      expect(isRepositoryError(await rejection(repos.fileRepository.submit({ ...SUBMISSION, file: csv() }, { onProgress: () => {} })), code), code).toBe(true)
+      const { repos } = setup(() => answer)
+      const e = await rejection(repos.fileRepository.submit({ ...SUBMISSION, file: csv(), ticket: 'T' }, { onProgress: () => {} }))
+      expect(isRepositoryError(e, code), code).toBe(true)
+      if (code === 'invalid_input') expect((e as RepositoryError).fieldErrors).toEqual({ file: 'invalid_input: gateway wording' })
     }
   })
 

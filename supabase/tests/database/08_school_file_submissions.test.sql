@@ -1,6 +1,6 @@
 -- School data file submissions (migration 20261013090001): public submission limits, privacy, and the administrator review.
 begin;
-select plan(47);
+select plan(49);
 
 insert into auth.users (id, email) values
   ('a0000000-0000-0000-0000-000000000001', 'admin@example.invalid'),
@@ -13,11 +13,18 @@ insert into public.schools (id, name, slug, code, contact_person, phone, is_acti
 -- ------------------------------------------------------------------ anonymous submission
 set local role anon;
 select set_config('request.jwt.claims', '', true);
+-- Since migration 20261022090001 only the gateway (service_role) stores uploads and calls submit_school_file.
+select throws_ok($$insert into storage.objects (bucket_id, name, metadata) values ('school-uploads', 'incoming/55555555-5555-4555-8555-555555555555.csv', '{"size": 300, "mimetype": "text/csv"}')$$,
+  '42501', null, 'anon can no longer upload a spreadsheet directly (gateway only)');
+select throws_ok($$select * from public.submit_school_file('d0000000-0000-0000-0000-000000000001', 'Asha Teacher', '9876543210', 'student_data',
+  'A description that is long enough to pass.', 'incoming/11111111-1111-4111-8111-111111111111.xlsx', 'list.xlsx')$$,
+  '42501', null, 'anon can no longer call submit_school_file directly');
+set local role service_role; -- the gateway
 select lives_ok($$insert into storage.objects (bucket_id, name, metadata) values
   ('school-uploads', 'incoming/11111111-1111-4111-8111-111111111111.xlsx', '{"size": 5000, "mimetype": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}'),
   ('school-uploads', 'incoming/22222222-2222-4222-8222-222222222222.csv', '{"size": 300, "mimetype": "text/csv"}'),
   ('school-uploads', 'incoming/33333333-3333-4333-8333-333333333333.csv', '{"size": 300, "mimetype": "text/csv"}')$$,
-  'anon uploads three spreadsheets into the fixed folder');
+  'the gateway stores three validated spreadsheets in the fixed folder');
 
 select is((select school_name || '|' || original_name || '|' || size_bytes from public.submit_school_file(
   'd0000000-0000-0000-0000-000000000001', '  Asha Teacher  ', '+91 98765-43210', 'student_data',
@@ -71,6 +78,7 @@ select throws_ok($$select * from public.submit_school_file('d0000000-0000-0000-0
 select is((select count(*) from pg_proc p, unnest(p.proargnames) a where p.proname = 'submit_school_file' and a ~ '(status|review|reviewed|notes|bucket)')::int, 0,
   'the public function has no parameter for the review state, reviewer, notes or bucket');
 
+set local role anon;
 select throws_ok($$select id from public.uploaded_files$$, '42501', null, 'anon cannot read file records');
 select throws_ok($$select id from public.uploaded_file_reviews$$, '42501', null, 'anon cannot read review history');
 select throws_ok($$update public.uploaded_files set review_status = 'approved'$$, '42501', null, 'anon cannot change a review state directly');

@@ -1,6 +1,6 @@
 -- Student submissions: always pending, never readable by the public, approved only by the administrator.
 begin;
-select plan(51);
+select plan(52);
 
 -- Fixtures (fictional) ----------------------------------------------------------------------------------------------------------
 insert into auth.users (id, email) values
@@ -13,8 +13,12 @@ insert into public.schools (id, name, slug, code, contact_person, phone, is_acti
   ('d0000000-0000-0000-0000-000000000003', 'Other School', 'other-school', 'OTH-003', 'Test Person', '9000000003', true);
 
 -- Anonymous visitors ---------------------------------------------------------------------------------------------------------------
+-- Since migration 20261022090001 only the submission gateway (service_role) may call submit_student.
 set local role anon;
 select set_config('request.jwt.claims', '', true);
+select throws_ok($$select * from public.submit_student('d0000000-0000-0000-0000-000000000001', 'Direct Call', 'F', 'M', date '2012-04-12', 'Class 6', 'A', '1', 'D1', '1 Sample Road, Demo Town', '9000000010')$$,
+  '42501', null, 'anon can no longer call submit_student directly (only through the gateway)');
+set local role service_role;
 
 select is((select reference_no ~ '^ANU-[0-9]{4}-[0-9]{5}$' from public.submit_student(
   'd0000000-0000-0000-0000-000000000001', 'Test Student', 'Test Father', 'Test Mother', date '2012-04-12', 'Class 6', 'a', '12', 'ADM/1', '1 Sample Road, Demo Town', '9000000011')),
@@ -23,12 +27,14 @@ select is((select school_name from public.submit_student(
   'd0000000-0000-0000-0000-000000000001', 'Second Student', 'Test Father', 'Test Mother', date '2012-04-12', 'Class 6', 'B', '13', 'ADM/2', '1 Sample Road, Demo Town', '9000000012')),
   'Active School', 'the confirmation names the school');
 
+set local role anon;
 select throws_ok($$select * from public.students$$, '42501', null, 'anon cannot read students');
 select throws_ok($$select count(*) from public.students$$, '42501', null, 'anon cannot even count students');
 select throws_ok($$insert into public.students (school_id, name, father_name, mother_name, dob, class_name, section, roll_no, admission_no, address, mobile, approval_status, reviewed_at)
   values ('d0000000-0000-0000-0000-000000000001', 'Direct Insert', 'F', 'M', date '2012-01-01', 'Class 1', 'A', '1', 'X1', '1 Sample Road, Demo Town', '9000000013', 'approved', now())$$,
   '42501', null, 'anon cannot insert directly, so cannot choose "approved"');
 select throws_ok($$update public.students set approval_status = 'approved'$$, '42501', null, 'anon cannot update students');
+set local role service_role;
 
 select throws_ok($$select * from public.submit_student('d0000000-0000-0000-0000-000000000002', 'Test Student', 'F', 'M', date '2012-04-12', 'Class 6', 'A', '1', 'X2', '1 Sample Road, Demo Town', '9000000014')$$,
   'P0001', 'school_unavailable', 'submitting to an inactive school is refused');

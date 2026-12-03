@@ -5,6 +5,7 @@ import { checkSubmission } from '../fileSubmission'
 import type { AdminFileDetail, FileRepository } from '../types'
 import { FILE_COLUMNS, toAdminFile, type FileRow } from './rows'
 import { fetchSummaryOrNull } from './summary'
+import { attemptId, callGateway, endAttempt, requireTicket } from './gateway'
 import { fetchPage, guarded, ilikeAny, localDayBounds, requireClient, requireId, searchTerm, toRepositoryError, unwrap, type Client } from './shared'
 
 const BUCKET = 'school-uploads'
@@ -12,23 +13,7 @@ const BUCKET = 'school-uploads'
 export const DOWNLOAD_URL_SECONDS = 60
 const NOTES_MAX = 1000
 
-/** The bucket only accepts these types; the type is chosen from the (validated) extension, not from the browser's guess. */
-const CONTENT_TYPE: Record<UploadedFileType, string> = {
-  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  xls: 'application/vnd.ms-excel',
-  csv: 'text/csv',
-}
-
-const SUBMIT_ERRORS = { invalid_file: 'invalid_input', invalid_input: 'invalid_input', file_not_uploaded: 'unknown' } as const
 const isReviewStatus = (v: unknown): v is FileReviewStatus => typeof v === 'string' && (FILE_REVIEW_STATUSES as readonly string[]).includes(v)
-
-/**
- * Objects uploaded in this page session whose registration did not complete, keyed by the File the visitor chose.
- * Anonymous visitors can never delete an object (the bucket is insert-only for them, deliberately), so a failed
- * registration cannot be cleaned up from the browser. A retry with the SAME file re-registers the object already uploaded
- * instead of uploading another copy. Memory only: never written to browser storage.
- */
-const unregistered = new WeakMap<File, string>()
 
 export function createSupabaseFileRepository(client: Client | null): FileRepository {
   async function readDetail(c: Client, id: string): Promise<AdminFileDetail> {
@@ -44,48 +29,26 @@ export function createSupabaseFileRepository(client: Client | null): FileReposit
 
   return {
     async submit(input, { onProgress }) {
-      const c = requireClient(client)
-      // 1. Every field and the file (extension, size, type, first bytes) are checked before anything is sent.
+      // 1. Every field and the file (extension, size, first bytes) are checked here first, for quick feedback.
       const clean = await checkSubmission(input)
-      // 2. The school must be one the public may submit to (re-checked by the database too). Checking first avoids
-      //    leaving an upload behind for a school that would be refused anyway.
-      const schools = unwrap(await guarded(() => Promise.resolve(c.rpc('list_active_schools')))) as { id: string }[]
-      if (!schools.some((s) => s.id === clean.schoolId)) throw new RepositoryError('school_unavailable', 'This school is not accepting submissions.')
+      const ticket = requireTicket(input.ticket)
       onProgress(5)
-
-      // 3. Upload into the PRIVATE bucket under a random name (anonymous visitors may only insert there).
-      let path = unregistered.get(input.file)
-      if (!path) {
-        path = `incoming/${crypto.randomUUID()}.${clean.ext}`
-        const upload = await guarded(() => c.storage.from(BUCKET).upload(path as string, input.file, { contentType: CONTENT_TYPE[clean.ext], upsert: false, cacheControl: '0' }))
-        if (upload.error) throw toRepositoryError(upload.error)
-        unregistered.set(input.file, path)
+      // 2. The gateway checks the ticket, rate limits and the school, checks the file's content on the server, stores it
+      //    in the PRIVATE bucket under a name it chooses, and registers it as 'pending'. The browser never writes to Storage.
+      const requestId = attemptId(input.file, clean)
+      try {
+        const r = await callGateway<{ referenceNo?: string; originalName?: string; type?: UploadedFileType; sizeBytes?: number; uploadedAt?: string; schoolName?: string }>(client, {
+          action: 'school-file', ticket, requestId, schoolId: clean.schoolId, contactPerson: clean.contactPerson, contactDetails: clean.contactDetails,
+          category: clean.category, description: clean.description, instructions: clean.instructions ?? '', file: input.file,
+        })
+        if (!r?.referenceNo || !r.originalName || !r.type || !r.uploadedAt || !r.schoolName) throw new RepositoryError('unknown', 'The submission could not be confirmed. Please try again.')
+        endAttempt(input.file)
+        onProgress(100)
+        return { referenceNo: r.referenceNo, originalName: r.originalName, type: r.type, sizeBytes: Number(r.sizeBytes), uploadedAt: r.uploadedAt, schoolName: r.schoolName }
+      } catch (e) {
+        endAttempt(input.file, e)
+        throw e
       }
-      onProgress(90)
-
-      // 4. Register: the database re-validates every field and the stored object, and always stores 'pending'.
-      const rows = unwrap(
-        await guarded(() =>
-          Promise.resolve(
-            c.rpc('submit_school_file', {
-              p_school_id: clean.schoolId,
-              p_contact_person: clean.contactPerson,
-              p_contact_details: clean.contactDetails,
-              p_category: clean.category,
-              p_description: clean.description,
-              p_storage_path: path,
-              p_original_name: input.file.name,
-              p_instructions: clean.instructions,
-            }),
-          ),
-        ),
-        { byMessage: SUBMIT_ERRORS, unique: 'unknown' },
-      ) as { reference_no: string; original_name: string; file_type: UploadedFileType; size_bytes: number; uploaded_at: string; school_name: string }[]
-      const r = rows[0]
-      if (!r) throw new RepositoryError('unknown', 'The submission could not be confirmed. Please try again.')
-      unregistered.delete(input.file)
-      onProgress(100)
-      return { referenceNo: r.reference_no, originalName: r.original_name, type: r.file_type, sizeBytes: Number(r.size_bytes), uploadedAt: r.uploaded_at, schoolName: r.school_name }
     },
 
     async list({ search, schoolId, type = 'all', reviewStatus = 'all', from, to, page, pageSize } = {}) {

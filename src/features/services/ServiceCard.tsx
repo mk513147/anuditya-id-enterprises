@@ -7,7 +7,7 @@ import { useQuote } from '@/features/quote/useQuote'
 import { getIcon } from '@/lib/icons'
 import { cn } from '@/lib/utils'
 import { waMessages } from '@/lib/whatsapp'
-import type { Service } from '@/types'
+import { serviceImageSrc, type Service } from '@/types'
 
 interface Props {
   service: Service
@@ -23,9 +23,11 @@ export function ServiceCard({ service, index = 0, variant = 'compact' }: Props) 
   const { openQuote } = useQuote()
   const reduce = useReducedMotion()
   const detailed = variant === 'detailed'
-  // An admin can enter any image link, so a link that fails to load falls back to the branded placeholder.
+  // The uploaded image if there is one, else the link. A link (or an expired upload link) that fails to load falls back
+  // to the branded placeholder.
   const [imageFailed, setImageFailed] = useState(false)
-  const image = service.image && !imageFailed ? service.image : undefined
+  const src = serviceImageSrc(service)
+  const image = src && !imageFailed ? src : undefined
 
   return (
     <motion.article
@@ -38,6 +40,7 @@ export function ServiceCard({ service, index = 0, variant = 'compact' }: Props) 
           <img
             src={image}
             onError={() => setImageFailed(true)}
+            referrerPolicy="no-referrer"
             alt={service.title}
             loading="lazy"
             className="size-full object-cover transition-transform duration-500 group-hover:scale-105"

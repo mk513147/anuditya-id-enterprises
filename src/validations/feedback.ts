@@ -20,5 +20,6 @@ export const feedbackSchema = z.object({
     .min(10, 'Please write at least 10 characters.')
     .max(FEEDBACK_MESSAGE_MAX, `Please keep your feedback to ${FEEDBACK_MESSAGE_MAX} characters or fewer.`),
 })
+// An optional photo is uploaded as a file (handled outside this schema). Image links are not accepted (audit SR-04).
 
 export type FeedbackFormValues = z.infer<typeof feedbackSchema>

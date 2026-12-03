@@ -1,7 +1,8 @@
-import { Plus } from 'lucide-react'
+import { Download, FileArchive, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { AdminCard, AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { DataTable } from '@/components/admin/DataTable'
+import { ImageZipExportDialog } from '@/components/admin/ImageZipExportDialog'
 import { Pagination } from '@/components/admin/Pagination'
 import { StatCard } from '@/components/admin/StatCard'
 import { EmptyState, ErrorState, SkeletonBlock } from '@/components/shared/QueryState'
@@ -11,10 +12,12 @@ import { useAdminServices } from '@/features/services/adminHooks'
 import { ServiceFilters } from '@/features/services/admin/ServiceFilters'
 import { ServiceFormDialog } from '@/features/services/admin/ServiceFormDialog'
 import { ServicePreviewDialog } from '@/features/services/admin/ServicePreviewDialog'
+import { ServiceZipImportDialog } from '@/features/services/admin/ServiceZipImportDialog'
 import { ServiceToggleDialog } from '@/features/services/admin/ServiceToggleDialog'
 import { serviceColumns, serviceRowActions, type ServiceActionHandler } from '@/features/services/admin/serviceColumns'
 import { toServiceListParams, useServiceFilters } from '@/features/services/admin/useServiceFilters'
 import { usePageTitle } from '@/hooks/usePageTitle'
+import { serviceRepository } from '@/services'
 import { isRepositoryError } from '@/services/errors'
 import type { Service } from '@/types'
 
@@ -27,7 +30,17 @@ export function AdminServicesPage() {
   const [form, setForm] = useState<{ service?: Service } | null>(null)
   const [preview, setPreview] = useState<Service | null>(null)
   const [toggle, setToggle] = useState<Service | null>(null)
+  const [zipImport, setZipImport] = useState(false)
+  const [zipExport, setZipExport] = useState(false)
   const c = data?.counts
+
+  /** The uploaded images of every service matching the current filters (all pages), for the ZIP download. */
+  const exportItems = async () => {
+    const all = await serviceRepository.list(toServiceListParams({ ...filters, page: 1 }, 500))
+    return all.items
+      .filter((s) => s.uploadedImage)
+      .map((s) => ({ originalName: s.uploadedImage!.originalName ?? `${s.title}.jpg`, download: (signal?: AbortSignal) => serviceRepository.downloadUploadedImage(s.id, signal) }))
+  }
 
   const onAction: ServiceActionHandler = (service, action) => {
     if (action === 'preview') setPreview(service)
@@ -48,9 +61,17 @@ export function AdminServicesPage() {
           )
         }
         actions={
-          <Button size="lg" onClick={() => setForm({})}>
-            <Plus aria-hidden /> Add service
-          </Button>
+          <>
+            <Button size="lg" onClick={() => setForm({})}>
+              <Plus aria-hidden /> Add service
+            </Button>
+            <Button size="lg" variant="outline" onClick={() => setZipImport(true)}>
+              <FileArchive aria-hidden /> Import ZIP
+            </Button>
+            <Button size="lg" variant="outline" onClick={() => setZipExport(true)} disabled={!data || data.total === 0}>
+              <Download aria-hidden /> Download images (ZIP)
+            </Button>
+          </>
         }
       />
 
@@ -119,6 +140,15 @@ export function AdminServicesPage() {
       <ServiceFormDialog open={form !== null} onOpenChange={(o) => !o && setForm(null)} service={form?.service} />
       <ServicePreviewDialog service={preview} onClose={() => setPreview(null)} />
       <ServiceToggleDialog service={toggle} onClose={() => setToggle(null)} />
+      <ServiceZipImportDialog open={zipImport} onClose={() => setZipImport(false)} />
+      <ImageZipExportDialog
+        open={zipExport}
+        onClose={() => setZipExport(false)}
+        title="Service images"
+        scope={hasActiveFilters ? 'the services matching the current filters' : 'all services'}
+        fileBase="service-images"
+        loadItems={exportItems}
+      />
     </>
   )
 }

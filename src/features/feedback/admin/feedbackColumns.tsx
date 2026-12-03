@@ -21,6 +21,7 @@ export const feedbackColumns = (onOpen: (f: Feedback) => void): Column<Feedback>
   },
   { key: 'rating', header: 'Rating', cell: (f) => <StarRating value={f.rating} /> },
   { key: 'message', header: 'Message', cell: (f) => <span className="line-clamp-2 max-w-md font-normal">{f.message}</span> },
+  { key: 'image', header: 'Photo', cell: (f) => (f.uploadedImage ? 'Uploaded' : f.legacyImageLink ? 'Old link (not shown)' : <span className="font-normal text-muted-ink">None</span>) },
   { key: 'status', header: 'Status', cell: (f) => <FeedbackStatusBadge status={f.status} /> },
   { key: 'date', header: 'Submitted', cell: (f) => formatDate(f.createdAt), className: 'whitespace-nowrap' },
 ]

@@ -1,7 +1,7 @@
 -- Public school-image submissions (migration 20261015090001): same bucket, table and duplicate rule as the administrator's
 -- uploads; insert-only public folder; always pending; administrator review.
 begin;
-select plan(46);
+select plan(49);
 
 insert into auth.users (id, email) values
   ('a0000000-0000-0000-0000-000000000001', 'admin@example.invalid'),
@@ -14,9 +14,10 @@ insert into public.schools (id, name, slug, code, contact_person, phone, is_acti
 
 -- An image the administrator uploaded earlier (checksum aaaa…), approved and primary, as migration 15 would have stored it.
 select set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
-set local role authenticated;
+set local role service_role; -- the gateway stores the validated upload (migration 20261022090001)
 insert into storage.objects (bucket_id, name, metadata) values
   ('school-images', 'schools/d0000000-0000-4000-8000-000000000001/11111111-1111-4111-8111-111111111111.jpg', '{"size": 100, "mimetype": "image/jpeg"}');
+set local role authenticated;
 select * from public.admin_register_school_image('d0000000-0000-4000-8000-000000000001',
   'schools/d0000000-0000-4000-8000-000000000001/11111111-1111-4111-8111-111111111111.jpg', 'gate.jpg', repeat('a', 64));
 reset role;
@@ -26,6 +27,9 @@ select is((select review_status::text || '|' || source || '|' || is_primary from
 -- ------------------------------------------------------------------ anonymous: storage
 set local role anon;
 select set_config('request.jwt.claims', '', true);
+select throws_ok($$insert into storage.objects (bucket_id, name, metadata) values ('school-images', 'submissions/d0000000-0000-4000-8000-000000000001/' || repeat('9', 64) || '.png', '{"size": 200, "mimetype": "image/png"}')$$,
+  '42501', null, 'anon can no longer upload into submissions/ directly (gateway only, migration 20261022090001)');
+set local role service_role; -- the gateway
 select lives_ok($$insert into storage.objects (bucket_id, name, metadata) values
   ('school-images', 'submissions/d0000000-0000-4000-8000-000000000001/' || repeat('b', 64) || '.png', '{"size": 200, "mimetype": "image/png"}'),
   ('school-images', 'submissions/d0000000-0000-4000-8000-000000000001/' || repeat('a', 64) || '.jpg', '{"size": 100, "mimetype": "image/jpeg"}'),
@@ -33,9 +37,11 @@ select lives_ok($$insert into storage.objects (bucket_id, name, metadata) values
   ('school-images', 'submissions/d0000000-0000-4000-8000-000000000003/' || repeat('c', 64) || '.jpg', '{"size": 10, "mimetype": "image/jpeg"}'),
   ('school-images', 'submissions/d0000000-0000-4000-8000-000000000001/' || repeat('d', 64) || '.jpg', '{"size": 10, "mimetype": "image/svg+xml"}'),
   ('school-images', 'submissions/d0000000-0000-4000-8000-000000000001/' || repeat('e', 64) || '.jpg', null)$$,
-  'anon can upload into submissions/<school>/<checksum>.<ext>');
+  'the gateway stores validated uploads in submissions/<school>/<checksum>.<ext>');
 select throws_ok($$insert into storage.objects (bucket_id, name) values ('school-images', 'submissions/d0000000-0000-4000-8000-000000000001/' || repeat('b', 64) || '.png')$$,
   '23505', null, 'the same content-named object cannot be uploaded twice (no second copy)');
+set local role anon;
+
 select throws_ok($$insert into storage.objects (bucket_id, name) values ('school-images', 'schools/d0000000-0000-4000-8000-000000000001/22222222-2222-4222-8222-222222222222.jpg')$$,
   '42501', null, 'anon cannot write into the administrator folder');
 select throws_ok($$insert into storage.objects (bucket_id, name) values ('school-images', 'submissions/d0000000-0000-4000-8000-000000000001/my-photo.jpg')$$,
@@ -48,13 +54,21 @@ with d as (delete from storage.objects returning 1) select is((select count(*) f
 
 -- ------------------------------------------------------------------ anonymous: records and functions
 select throws_ok($$select id from public.school_images$$, '42501', null, 'anon cannot list or read school-image records');
+select throws_ok($$select public.school_image_already_present('d0000000-0000-4000-8000-000000000001', repeat('a', 64))$$, '42501', null,
+  'anon can no longer call the duplicate pre-check (the gateway computes checksums itself)');
+set local role service_role;
 select is(public.school_image_already_present('d0000000-0000-4000-8000-000000000001', repeat('a', 64)), true, 'the pre-check confirms an image the school already has');
 select is(public.school_image_already_present('d0000000-0000-4000-8000-000000000001', repeat('b', 64)), false, 'and says no for a new one');
 select is(public.school_image_already_present('d0000000-0000-4000-8000-000000000001', 'not-a-checksum'), false, 'a malformed checksum matches nothing');
+set local role anon;
 select throws_ok($$select * from public.admin_register_school_image('d0000000-0000-4000-8000-000000000001', 'x', 'x.jpg', repeat('9', 64))$$, '42501', null, 'anon cannot use the administrator registration');
 select throws_ok($$select * from public.admin_review_school_image('00000000-0000-0000-0000-000000000000', 'approved')$$, '42501', null, 'anon cannot review images');
 select throws_ok($$select * from public.admin_set_primary_school_image('00000000-0000-0000-0000-000000000000')$$, '42501', null, 'anon cannot choose the primary image');
 
+select throws_ok($$select * from public.submit_school_image('d0000000-0000-4000-8000-000000000001', 'Asha Teacher', '9876543210',
+  'submissions/d0000000-0000-4000-8000-000000000001/' || repeat('b', 64) || '.png', 'hall.png', repeat('b', 64))$$, '42501', null,
+  'anon can no longer call submit_school_image directly');
+set local role service_role; -- the gateway
 select is((select status from public.submit_school_image('d0000000-0000-4000-8000-000000000001', '  Asha Teacher ', '+91 98765 43210',
   'submissions/d0000000-0000-4000-8000-000000000001/' || repeat('b', 64) || '.png', 'hall.png', repeat('b', 64), '  For the prospectus cover  ')), 'submitted',
   'a public submission is registered');

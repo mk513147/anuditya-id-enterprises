@@ -10,6 +10,9 @@ const IMAGE = 'e0000000-0000-4000-8000-000000000001'
 const jpeg = (name = 'Front gate.jpg', extra = 'x') => new File([jpegFile(extra) as BlobPart], name, { type: 'image/jpeg' })
 const rejection = async (p: Promise<unknown>) => p.then(() => null, (e: unknown) => e)
 const opArgs = (c: RecordedCall, op: string) => c.ops.filter((o) => o.op === op).map((o) => o.args)
+const fields = (c: RecordedCall) => (c.args as { fields: Record<string, unknown> }).fields
+const gatewayError = (error: string, status: number, extra: Record<string, unknown> = {}) =>
+  ({ error: { name: 'FunctionsHttpError', context: new Response(JSON.stringify({ error, message: `${error}: gateway wording`, ...extra }), { status }) } })
 const setup = (responder?: Responder) => {
   const fake = createFakeClient(responder)
   return { ...fake, repos: createSupabaseRepositories(fake.client) }
@@ -21,27 +24,23 @@ const ROW = {
 
 describe('school images (Supabase)', () => {
   const happy: Responder = (c) => {
-    if (c.target === 'admin_register_school_image') return { data: [{ image_id: IMAGE, is_primary: true, display_order: 0 }] }
+    if (c.kind === 'invoke') return { data: { imageId: IMAGE } }
     if (c.target === 'school_images') return { data: ROW }
     if (c.kind === 'signedUrl') return { data: { signedUrl: 'https://example.invalid/signed' } }
     return undefined
   }
 
-  it('uploads into schools/<school id>/<random uuid>.<ext> without overwriting, then registers it with the checksum', async () => {
+  it('sends the cleaned image to the gateway (which validates, stores and registers it), then reads the new record', async () => {
     const { repos, calls } = setup(happy)
     const img = await repos.schoolRepository.uploadImage(SCHOOL, jpeg(), { altText: ' Gate ' })
-    const upload = calls.find((c) => c.kind === 'upload')!
-    const { path, options } = upload.args as { path: string; options: { upsert: boolean; contentType: string } }
-    expect(upload.target).toBe('school-images')
-    expect(path).toMatch(new RegExp(`^schools/${SCHOOL}/[0-9a-f-]{36}\\.jpg$`))
-    expect(path).not.toContain('gate')
-    expect(options).toMatchObject({ upsert: false, contentType: 'image/jpeg' })
-    const reg = calls.find((c) => c.target === 'admin_register_school_image')!
-    expect(reg.args).toMatchObject({ p_school_id: SCHOOL, p_storage_path: path, p_original_name: 'Front gate.jpg', p_alt_text: 'Gate' })
-    expect((reg.args as { p_sha256: string }).p_sha256).toMatch(/^[0-9a-f]{64}$/)
+    const call = calls.find((c) => c.kind === 'invoke')!
+    expect(call.target).toBe('submissions')
+    expect(fields(call)).toMatchObject({ action: 'admin-image', target: 'school', id: SCHOOL, altText: 'Gate' })
+    expect((fields(call).file as File).name).toBe('Front gate.jpg')
+    expect(Object.keys(fields(call)).some((k) => /sha|path/i.test(k))).toBe(false) // the server computes the checksum and picks the path
+    expect(calls.some((c) => c.kind === 'upload' || c.kind === 'rpc' || c.kind === 'remove')).toBe(false)
     expect(img).toMatchObject({ id: IMAGE, schoolId: SCHOOL, isPrimary: true, url: 'https://example.invalid/signed' })
     expect(JSON.stringify(img)).not.toContain('schools/') // the storage path never reaches the UI
-    expect(calls.some((c) => c.kind === 'remove')).toBe(false)
   })
 
   it('refuses an invalid or disguised image before anything is sent', async () => {
@@ -53,26 +52,17 @@ describe('school images (Supabase)', () => {
     expect(calls).toHaveLength(0)
   })
 
-  it('a storage failure stops before registration', async () => {
-    const { repos, calls } = setup((c) => (c.kind === 'upload' ? { error: { statusCode: '403', message: 'new row violates row-level security policy' } } : happy(c)))
-    expect(isRepositoryError(await rejection(repos.schoolRepository.uploadImage(SCHOOL, jpeg())), 'permission_denied')).toBe(true)
-    expect(calls.map((c) => c.kind)).toEqual(['upload'])
-  })
-
   it.each([
-    [{ code: 'P0001', message: 'duplicate_image' }, 'duplicate_image'],
-    [{ code: '23505', message: 'duplicate key' }, 'duplicate_image'],
-    [{ code: '22023', message: 'invalid_image' }, 'invalid_input'],
-    [{ code: '42501', message: 'not_authorized' }, 'permission_denied'],
-    [{ code: 'P0002', message: 'not_found' }, 'not_found'],
-    [{ code: '', message: 'TypeError: Failed to fetch' }, 'network'],
-  ] as const)('a registration failure (%j) removes the uploaded object again and reports %s', async (error, code) => {
-    const { repos, calls } = setup((c) => (c.target === 'admin_register_school_image' ? { error } : happy(c)))
-    expect(isRepositoryError(await rejection(repos.schoolRepository.uploadImage(SCHOOL, jpeg())), code)).toBe(true)
-    const uploaded = (calls.find((c) => c.kind === 'upload')!.args as { path: string }).path
-    const removed = calls.find((c) => c.kind === 'remove')!
-    expect(removed.target).toBe('school-images')
-    expect((removed.args as { paths: string[] }).paths).toEqual([uploaded]) // only the object this upload created
+    [gatewayError('duplicate_image', 409), 'duplicate_image'],
+    [gatewayError('invalid_input', 400, { field: 'file' }), 'invalid_input'],
+    [gatewayError('permission_denied', 403), 'permission_denied'],
+    [gatewayError('not_found', 404), 'not_found'],
+    [{ error: { name: 'FunctionsFetchError', context: new Error('Failed to fetch') } }, 'network'],
+  ] as const)('a gateway refusal (%#) is reported as %s', async (answer, code) => {
+    const { repos } = setup((c) => (c.kind === 'invoke' ? answer : happy(c)))
+    const e = await rejection(repos.schoolRepository.uploadImage(SCHOOL, jpeg()))
+    expect(isRepositoryError(e, code)).toBe(true)
+    if (code === 'invalid_input') expect((e as { fieldErrors?: unknown }).fieldErrors).toEqual({ file: 'invalid_input: gateway wording' })
   })
 
   it('lists images with explicit columns and short-lived preview links, and never returns storage paths', async () => {
@@ -103,72 +93,49 @@ describe('school images (Supabase)', () => {
 
 describe('public school image submissions (Supabase)', () => {
   const FIELDS = { schoolId: SCHOOL, contactPerson: 'Asha Teacher', contactDetails: '+91 98765 43210', note: ' Front gate ' }
-  const open: Responder = (c) => {
-    if (c.target === 'list_active_schools') return { data: [{ id: SCHOOL, name: 'Image School' }] }
-    if (c.target === 'school_image_already_present') return { data: false }
-    if (c.target === 'submit_school_image') return { data: [{ status: 'submitted' }] }
-    return undefined
-  }
+  const open: Responder = (c) => (c.kind === 'invoke' ? { data: { status: 'submitted' } } : undefined)
 
-  it('uploads to the content-named submissions/<school>/<sha256>.<ext> path without overwriting, then registers it as a submission', async () => {
+  it('sends each image with the batch ticket to the gateway; the browser never uploads, pre-checks or registers', async () => {
     const { repos, calls } = setup(open)
-    expect(await repos.schoolRepository.submitImage(FIELDS, jpeg())).toBe('submitted')
-    const upload = calls.find((c) => c.kind === 'upload')!
-    const { path, options } = upload.args as { path: string; options: { upsert: boolean } }
-    expect(upload.target).toBe('school-images')
-    expect(path).toMatch(new RegExp(`^submissions/${SCHOOL}/[0-9a-f]{64}\\.jpg$`))
-    expect(options.upsert).toBe(false)
-    const reg = calls.find((c) => c.target === 'submit_school_image')!
-    expect(reg.args).toEqual({
-      p_school_id: SCHOOL, p_contact_person: 'Asha Teacher', p_contact_details: '9876543210', p_storage_path: path,
-      p_original_name: 'Front gate.jpg', p_sha256: path.slice(-68, -4), p_note: 'Front gate',
-    })
-    // Never an administrator function, never a delete.
-    expect(calls.some((c) => c.kind === 'rpc' && c.target.startsWith('admin_'))).toBe(false)
-    expect(calls.some((c) => c.kind === 'remove')).toBe(false)
+    expect(await repos.schoolRepository.submitImage({ ...FIELDS, ticket: 'BATCH' }, jpeg())).toBe('submitted')
+    expect(calls.map((c) => `${c.kind}:${c.target}`)).toEqual(['invoke:submissions'])
+    expect(fields(calls[0])).toMatchObject({ action: 'school-image', ticket: 'BATCH', schoolId: SCHOOL, contactPerson: 'Asha Teacher', contactDetails: '9876543210', note: 'Front gate' })
+    expect((fields(calls[0]).file as File).name).toBe('Front gate.jpg')
+    expect(Object.keys(fields(calls[0])).some((k) => /sha|path|status/i.test(k))).toBe(false) // the checksum and path are the server's
   })
 
-  it('skips the upload entirely when the school already has the image', async () => {
-    const { repos, calls } = setup((c) => (c.target === 'school_image_already_present' ? { data: true } : open(c)))
-    expect(await repos.schoolRepository.submitImage(FIELDS, jpeg())).toBe('already_present')
-    expect(calls.some((c) => c.kind === 'upload' || c.target === 'submit_school_image')).toBe(false)
-  })
-
-  it('a retry that finds its own object already stored re-registers it (no second object, nothing removed)', async () => {
-    const { repos, calls } = setup((c) =>
-      c.kind === 'upload' ? { error: { statusCode: '409', error: 'Duplicate', message: 'The resource already exists' } } : c.target === 'submit_school_image' ? { data: [{ status: 'already_present' }] } : open(c),
-    )
-    expect(await repos.schoolRepository.submitImage(FIELDS, jpeg())).toBe('already_present')
-    expect(calls.filter((c) => c.target === 'submit_school_image')).toHaveLength(1)
-    expect(calls.some((c) => c.kind === 'remove')).toBe(false)
+  it('an image the school already has is reported as already present', async () => {
+    const { repos } = setup((c) => (c.kind === 'invoke' ? { data: { status: 'already_present' } } : undefined))
+    expect(await repos.schoolRepository.submitImage({ ...FIELDS, ticket: 'BATCH' }, jpeg())).toBe('already_present')
   })
 
   it.each([
-    [{ code: '22023', message: 'invalid_image' }, 'invalid_input'],
-    [{ code: 'P0001', message: 'image_not_uploaded' }, 'unknown'],
-    [{ code: 'P0001', message: 'school_unavailable' }, 'school_unavailable'],
-    [{ code: '', message: 'TypeError: Failed to fetch' }, 'network'],
-  ] as const)('a registration failure (%j) reports %s and never deletes (visitors cannot)', async (error, code) => {
-    const { repos, calls } = setup((c) => (c.target === 'submit_school_image' ? { error } : open(c)))
-    const e = await rejection(repos.schoolRepository.submitImage(FIELDS, jpeg()))
+    [gatewayError('invalid_input', 400, { field: 'file' }), 'invalid_input'],
+    [gatewayError('school_unavailable', 422), 'school_unavailable'],
+    [gatewayError('verification_failed', 403), 'verification_failed'],
+    [gatewayError('rate_limited', 429), 'rate_limited'],
+    [{ error: { name: 'FunctionsFetchError', context: new Error('Failed to fetch') } }, 'network'],
+    [{ data: { status: 'something else' } }, 'unknown'],
+  ] as const)('a gateway answer (%#) is reported as %s, with no internals in the message', async (answer, code) => {
+    const { repos } = setup(() => answer)
+    const e = await rejection(repos.schoolRepository.submitImage({ ...FIELDS, ticket: 'BATCH' }, jpeg()))
     expect(isRepositoryError(e, code)).toBe(true)
     expect(String((e as Error).message)).not.toMatch(/submissions\/|[0-9a-f]{64}|P0001|22023/)
-    expect(calls.some((c) => c.kind === 'remove')).toBe(false)
   })
 
-  it('refuses invalid fields, invalid images and inactive schools before anything is uploaded', async () => {
-    for (const [fields, file] of [
-      [{ ...FIELDS, contactDetails: '123' }, jpeg()],
-      [{ ...FIELDS, note: 'x'.repeat(501) }, jpeg()],
-      [FIELDS, new File(['<svg/>'], 'logo.jpg', { type: 'image/jpeg' })],
+  it('refuses invalid fields, invalid images and a missing ticket before anything is sent', async () => {
+    for (const [input, file] of [
+      [{ ...FIELDS, contactDetails: '123', ticket: 'T' }, jpeg()],
+      [{ ...FIELDS, note: 'x'.repeat(501), ticket: 'T' }, jpeg()],
+      [{ ...FIELDS, ticket: 'T' }, new File(['<svg/>'], 'logo.jpg', { type: 'image/jpeg' })],
     ] as const) {
       const { repos, calls } = setup(open)
-      expect(isRepositoryError(await rejection(repos.schoolRepository.submitImage(fields, file)), 'invalid_input')).toBe(true)
+      expect(isRepositoryError(await rejection(repos.schoolRepository.submitImage(input, file)), 'invalid_input')).toBe(true)
       expect(calls).toHaveLength(0)
     }
-    const { repos, calls } = setup((c) => (c.target === 'list_active_schools' ? { data: [] } : open(c)))
-    expect(isRepositoryError(await rejection(repos.schoolRepository.submitImage(FIELDS, jpeg())), 'school_unavailable')).toBe(true)
-    expect(calls.some((c) => c.kind === 'upload')).toBe(false)
+    const { repos, calls } = setup(open)
+    expect(isRepositoryError(await rejection(repos.schoolRepository.submitImage(FIELDS, jpeg())), 'verification_failed')).toBe(true)
+    expect(calls).toHaveLength(0)
   })
 
   it('the administrator reviews through admin_review_school_image; primary needs approval; pending counts are grouped', async () => {

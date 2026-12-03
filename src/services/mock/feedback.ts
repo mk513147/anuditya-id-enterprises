@@ -2,7 +2,9 @@ import { delay } from '@/lib/delay'
 import type { Feedback, FeedbackStatus, ID } from '@/types'
 import { RepositoryError } from '../errors'
 import type { FeedbackRepository } from '../types'
+import { checkedContentImage } from '../contentImageCheck'
 import { db } from './db'
+import { mockImageBytes, storeMockImage } from './media'
 
 /**
  * Prototype hook for testing the error and retry states: submit feedback with the name "FAIL".
@@ -27,7 +29,7 @@ export const mockFeedbackRepository: FeedbackRepository = {
   async listApproved() {
     await delay()
     return db.feedback
-      .filter((f) => f.status === 'approved') // pending and rejected are never public
+      .filter((f) => f.status === 'approved') // pending and rejected are never public, nor are their images
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .map((f) => ({ ...f }))
   },
@@ -45,9 +47,12 @@ export const mockFeedbackRepository: FeedbackRepository = {
     if (!name || !message || !Number.isInteger(input.rating) || input.rating < 1 || input.rating > 5) {
       throw new RepositoryError('invalid_input', 'Please check your name, rating and message.')
     }
+    const check = input.image ? await checkedContentImage(input.image) : null
+    const id = crypto.randomUUID()
 
     const feedback: Feedback = {
-      id: crypto.randomUUID(),
+      id,
+      uploadedImage: input.image && check ? storeMockImage(`feedback:${id}`, input.image, check) : undefined,
       name,
       organization: input.organization?.trim() || undefined,
       rating: input.rating,
@@ -101,5 +106,10 @@ export const mockFeedbackRepository: FeedbackRepository = {
     // The one shared record: the public list and Home read it, so the change shows there straight away.
     item.status = status
     return { ...item }
+  },
+
+  async downloadUploadedImage(id) {
+    const item = findById(id)
+    return item.uploadedImage ? mockImageBytes(`feedback:${item.id}`) : null
   },
 }

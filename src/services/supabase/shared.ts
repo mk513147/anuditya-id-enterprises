@@ -44,6 +44,8 @@ const GENERIC: Record<RepositoryErrorCode, string> = {
   network: 'Could not reach the server. Check your connection and try again.',
   not_stored: 'There is no stored copy of this file.',
   duplicate_image: 'This image has already been added to this school.',
+  rate_limited: 'Too many submissions from here right now. Please wait a while and try again.',
+  verification_failed: 'The security check expired or was not completed. Please complete it again and resubmit.',
   unknown: 'Something went wrong. Please try again.',
 }
 

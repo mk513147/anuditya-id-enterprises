@@ -5,27 +5,22 @@ import { RepositoryError } from '../errors'
 import { STUDENT_EXPORT_LIMIT, type StudentListParams, type StudentRepository } from '../types'
 import { ORDER_COLUMNS, STUDENT_WITH_SCHOOL, toAdminStudent, toOrder, toStudent, type OrderRow, type StudentRow } from './rows'
 import { fetchSummary, fetchSummaryOrNull } from './summary'
-import { fetchPage, guarded, ilikeAny, isUuid, localDayBounds, requireClient, requireId, searchTerm, toRepositoryError, unwrap, type Client } from './shared'
+import { attemptId, callGateway, endAttempt, requireTicket } from './gateway'
+import { fetchPage, guarded, ilikeAny, isUuid, localDayBounds, requireClient, requireId, searchTerm, unwrap, type Client } from './shared'
 
 const PHOTO_BUCKET = 'student-photos'
 /** How long a photo link shown on the student page stays valid. Short: it is a picture of a minor. */
 export const PHOTO_URL_SECONDS = 300
 
-/** The photo's stored name is random (never the original file name, never anything identifying); its type comes from the bytes. */
-async function photoObjectName(file: File): Promise<{ path: string; contentType: string; data: Blob }> {
+/**
+ * The photo is checked and cleaned in the browser first (quick feedback, and its metadata never leaves the device). The
+ * gateway then validates and fully decodes it again on the server, removes metadata and stores it; the browser never writes to Storage.
+ */
+async function cleanedPhoto(file: File): Promise<File> {
   const check = await inspectPhoto(file)
   if (!check.ok) throw new RepositoryError('invalid_input', check.message, undefined, { photo: check.message })
-  return { path: `submissions/${crypto.randomUUID()}.${check.ext}`, contentType: check.mime, data: check.data }
+  return new File([check.data], `photo.${check.ext}`, { type: check.mime })
 }
-
-/**
- * Photos uploaded in this page session whose submission is not confirmed yet, keyed by the File the visitor chose. A retry
- * with the same photo reuses the object (no second upload), and the database answers a repeat of the same submission with
- * its original reference number instead of creating a duplicate (F-24). Memory only, never browser storage.
- */
-const pendingPhotos = new WeakMap<File, { path: string; contentType: string; data: Blob }>()
-
-const SUBMIT_ERRORS = { invalid_photo: 'invalid_input', photo_not_uploaded: 'invalid_input' } as const
 
 /** Validates the filters (before any request is made) and returns the timestamp bounds for the date range. */
 function checkFilters({ approval = 'all', submittedFrom, submittedTo }: StudentListParams) {
@@ -77,51 +72,26 @@ export function createSupabaseStudentRepository(client: Client | null): StudentR
 
   return {
     async submit(input) {
-      const c = requireClient(client)
-      // 1. The photo goes into the PRIVATE bucket under a random name. Anonymous visitors may only insert there; they can
-      //    never read, list, overwrite or delete objects. 2. The database function checks the object really exists, has
-      //    the allowed type/size and is unused, re-checks the school, and stores the record as 'pending'.
-      let photo = pendingPhotos.get(input.photo)
-      if (!photo) {
-        photo = await photoObjectName(input.photo)
-        const { path, contentType, data } = photo
-        // The cleaned copy (metadata removed) is uploaded, never the original file.
-        const upload = await guarded(() => c.storage.from(PHOTO_BUCKET).upload(path, data, { contentType, upsert: false, cacheControl: '0' }))
-        if (upload.error) throw toRepositoryError(upload.error)
-        pendingPhotos.set(input.photo, photo)
+      // Through the gateway: anti-abuse ticket, rate limits, school check, server-side photo validation, then the
+      // database function stores the record as 'pending' (the photo stays in the PRIVATE bucket).
+      const ticket = requireTicket(input.ticket)
+      const { photo: original, ticket: _ticket, ...details } = input
+      const photo = await cleanedPhoto(original)
+      const requestId = attemptId(original, details)
+      try {
+        const r = await callGateway<{ referenceNo?: string; submittedAt?: string; schoolName?: string }>(client, {
+          action: 'student', ticket, requestId, schoolId: input.schoolId, name: input.name, fatherName: input.fatherName, motherName: input.motherName,
+          dob: input.dob, className: input.className, section: input.section, rollNo: input.rollNo, admissionNo: input.admissionNo, address: input.address,
+          mobile: input.mobile, bloodGroup: input.bloodGroup || '', houseName: input.houseName || '', houseColour: input.houseColour || '',
+          busRoute: input.busRoute || '', busStoppage: input.busStoppage || '', photo,
+        })
+        if (!r?.referenceNo || !r.submittedAt || !r.schoolName) throw new RepositoryError('unknown', 'The submission could not be confirmed. Please try again.')
+        endAttempt(original)
+        return { referenceNo: r.referenceNo, submittedAt: r.submittedAt, schoolName: r.schoolName }
+      } catch (e) {
+        endAttempt(original, e)
+        throw e
       }
-      const path = photo.path
-      const res = await guarded(() =>
-          Promise.resolve(
-            c.rpc('submit_student', {
-              p_school_id: input.schoolId,
-              p_name: input.name,
-              p_father_name: input.fatherName,
-              p_mother_name: input.motherName,
-              p_dob: input.dob,
-              p_class_name: input.className,
-              p_section: input.section,
-              p_roll_no: input.rollNo,
-              p_admission_no: input.admissionNo,
-              p_address: input.address,
-              p_mobile: input.mobile,
-              p_blood_group: input.bloodGroup || null,
-              p_house_name: input.houseName || null,
-              p_house_colour: input.houseColour || null,
-              p_bus_route: input.busRoute || null,
-              p_bus_stoppage: input.busStoppage || null,
-              p_photo_path: path,
-            }),
-          ),
-        )
-      // The database refused this photo for these details (e.g. they were edited after a stored first attempt): the next
-      // try uploads a fresh object rather than presenting this one again.
-      if ((res.error as { message?: string } | null)?.message === 'invalid_photo') pendingPhotos.delete(input.photo)
-      const rows = unwrap(res, { byMessage: SUBMIT_ERRORS, unique: 'invalid_input' }) as { reference_no: string; submitted_at: string; school_name: string }[]
-      const r = rows[0]
-      if (!r) throw new RepositoryError('unknown', 'The submission could not be confirmed. Please try again.')
-      pendingPhotos.delete(input.photo)
-      return { referenceNo: r.reference_no, submittedAt: r.submitted_at, schoolName: r.school_name }
     },
 
     async list(params = {}) {

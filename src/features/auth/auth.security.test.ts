@@ -59,7 +59,7 @@ describe('no privileged credentials in browser code', () => {
     for (const f of [...appFiles, path.join(SRC, 'vite-env.d.ts'), path.join(ROOT, '.env.example')].filter((x) => fs.existsSync(x))) {
       for (const m of fs.readFileSync(f, 'utf8').matchAll(/VITE_[A-Z0-9_]+/g)) names.add(m[0])
     }
-    expect([...names].sort()).toEqual(['VITE_ALLOW_DEMO_IN_PRODUCTION', 'VITE_DATA_SOURCE', 'VITE_SUPABASE_PUBLISHABLE_KEY', 'VITE_SUPABASE_URL'])
+    expect([...names].sort()).toEqual(['VITE_ALLOW_DEMO_IN_PRODUCTION', 'VITE_DATA_SOURCE', 'VITE_SUPABASE_PUBLISHABLE_KEY', 'VITE_SUPABASE_URL', 'VITE_TURNSTILE_SITE_KEY'])
     for (const n of names) expect(n).not.toMatch(/SECRET|SERVICE|PRIVATE|PASSWORD|DB_|DATABASE/)
   })
 

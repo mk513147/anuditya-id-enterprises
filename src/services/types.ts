@@ -24,6 +24,17 @@ export interface ServiceRepository {
   update(id: ID, patch: Partial<ServiceInput>): Promise<Service>
   /** Enable / disable. Rejects 'invalid_id' | 'not_found' | 'invalid_input' (not a boolean) | 'no_change'. Services are never deleted. */
   setEnabled(id: ID, enabled: boolean): Promise<Service>
+  /**
+   * Administrator: uploads `file` (checked: real JPEG / PNG / WebP, decodable, at most 5 MB, metadata removed) as the
+   * service's image, replacing its image link. The previous uploaded image is removed only AFTER the record points to the
+   * new one. Resolves only once the database confirmed it. Rejects 'invalid_input' (with fieldErrors.image) | 'not_found' |
+   * 'permission_denied' | 'network' | 'unknown'.
+   */
+  setUploadedImage(id: ID, file: File): Promise<Service>
+  /** Administrator: removes the uploaded image (the record first, then the stored file). Rejects 'no_change' when there is none. */
+  removeUploadedImage(id: ID): Promise<Service>
+  /** Administrator: the uploaded image's bytes (for downloads), or null when it no longer exists. */
+  downloadUploadedImage(id: ID, signal?: AbortSignal): Promise<Blob | null>
 }
 
 export interface ServiceListParams {
@@ -104,6 +115,8 @@ export interface FeedbackRepository {
    * 'not_found' | 'no_change' and leaves the record untouched.
    */
   setStatus(id: ID, status: FeedbackStatus): Promise<Feedback>
+  /** Administrator: the uploaded image's bytes (for downloads), or null when it no longer exists. Any moderation status. */
+  downloadUploadedImage(id: ID, signal?: AbortSignal): Promise<Blob | null>
 }
 
 export interface FeedbackListParams {
@@ -415,6 +428,26 @@ export type RecentSchool = Pick<School, 'id' | 'name' | 'code' | 'isActive' | 'c
  * The dashboard's widgets load independently, so one failing widget (e.g. a network error) shows its own error
  * and retry while the others still render.
  */
+/** The public forms protected by the anti-abuse check. */
+export type SubmissionScope = 'student' | 'feedback' | 'school-file' | 'school-image'
+
+/** Issued by the server after a successful Turnstile check: valid for one form, a few uses, about ten minutes. */
+export interface SubmissionTicket {
+  ticket: string
+  expiresAt: string
+  uses: number
+}
+
+export interface VerificationRepository {
+  /** False for demo data: no check is shown and submissions need no ticket. */
+  required: boolean
+  /**
+   * Exchanges a Turnstile token (single use) for a submission ticket. Rejects 'verification_failed' for a missing,
+   * expired, reused or invalid token, and 'rate_limited' when this connection asked too often.
+   */
+  openSession(scope: SubmissionScope, token: string): Promise<SubmissionTicket>
+}
+
 export interface DashboardRepository {
   getCounts(): Promise<DashboardCounts>
   /** The five most recent orders by order date. */

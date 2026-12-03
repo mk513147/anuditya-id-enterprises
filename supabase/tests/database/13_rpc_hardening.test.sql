@@ -15,6 +15,7 @@ select is((select count(*)::int from public.track_order(repeat('J', 100000), rep
 select is((select count(*)::int from public.track_order('JOB-2026-0001', repeat('A', 65))), 0, 'track_order: an over-long code returns nothing');
 select is((select status from public.resolve_school(repeat('x', 5000))), 'not_found', 'resolve_school: an oversized slug is simply not found');
 select is((select status from public.resolve_school('hardening-school')), 'active', 'resolve_school: a normal slug still resolves');
+set local role service_role; -- the duplicate pre-check is gateway-only since migration 20261022090001
 select is(public.school_image_already_present('d0000000-0000-4000-8000-0000000000e1', repeat('a', 10000)), false, 'school_image_already_present: oversized input is false');
 
 -- ------------------------------------------------------------------ 2/3. images: lock modes and set-primary decisions
@@ -28,10 +29,11 @@ select is((select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.
               and p.prosrc ~* 'for no key update'), 3, '...they lock it FOR NO KEY UPDATE (still serialising each other per school)');
 
 select set_config('request.jwt.claims', '{"sub":"a0000000-0000-0000-0000-000000000001","role":"authenticated"}', true);
-set local role authenticated;
+set local role service_role; -- the gateway stores the validated uploads
 insert into storage.objects (bucket_id, name, metadata) values
   ('school-images', 'schools/d0000000-0000-4000-8000-0000000000e1/e1111111-1111-4111-8111-111111111111.jpg', '{"size": 100, "mimetype": "image/jpeg"}'),
   ('school-images', 'schools/d0000000-0000-4000-8000-0000000000e1/e2222222-2222-4222-8222-222222222222.jpg', '{"size": 100, "mimetype": "image/jpeg"}');
+set local role authenticated;
 create temp table imgs on commit drop as
   select image_id, is_primary from public.admin_register_school_image('d0000000-0000-4000-8000-0000000000e1', 'schools/d0000000-0000-4000-8000-0000000000e1/e1111111-1111-4111-8111-111111111111.jpg', 'a.jpg', repeat('1', 64))
   union all

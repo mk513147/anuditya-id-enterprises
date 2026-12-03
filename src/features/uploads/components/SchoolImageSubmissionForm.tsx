@@ -18,6 +18,7 @@ import { describeError, isRepositoryError } from '@/services/errors'
 import { CONTACT_PERSON_MAX } from '@/validations/fileSubmission'
 import { IMAGE_NOTE_MAX, schoolImageSubmissionSchema, type SchoolImageSubmissionValues } from '@/validations/schoolImage'
 import { SchoolSelect } from './SchoolSelect'
+import { ZipImagesButton } from './ZipImagesButton'
 
 const inputCls = 'h-11 text-base'
 type Outcome = { name: string; status: QueueRow['status']; message?: string }
@@ -216,6 +217,13 @@ export function SchoolImageSubmissionForm() {
             hasFiles={q.queue.length > 0}
             invalid={!!imagesError}
             describedBy={imagesError ? 'si-images-error' : 'si-images-label'}
+          />
+          <ZipImagesButton
+            disabled={running}
+            onImages={(f) => {
+              q.add(f)
+              setImagesError(null)
+            }}
           />
           <p id="si-images-error" role={imagesError ? 'alert' : undefined} className="min-h-5 pt-1.5 text-sm font-medium text-destructive">
             {imagesError ?? ''}

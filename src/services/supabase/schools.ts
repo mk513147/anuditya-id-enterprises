@@ -4,10 +4,10 @@ import { normalizeContact } from '@/validations/fileSubmission'
 import { inspectImage, schoolImageSubmissionSchema } from '@/validations/schoolImage'
 import { parseInput } from '../validate'
 import { RepositoryError } from '../errors'
-import type { SchoolRepository } from '../types'
+import { SCHOOL_IMAGE_EXPORT_LIMIT, type SchoolRepository } from '../types'
 import { SCHOOL_COLUMNS, toSchool, type SchoolRow } from './rows'
 import { callGateway, requireTicket } from './gateway'
-import { guarded, ilikeAny, isUuid, requireClient, requireId, searchTerm, toRepositoryError, unwrap, type Client } from './shared'
+import { guarded, ilikeAny, isUuid, localDayBounds, requireClient, requireId, searchTerm, toRepositoryError, unwrap, type Client } from './shared'
 
 const clean = (input: SchoolInput) => ({
   name: input.name.trim(),
@@ -218,6 +218,34 @@ export function createSupabaseSchoolRepository(client: Client | null): SchoolRep
       const c = requireClient(client)
       if (!['pending', 'approved', 'rejected'].includes(decision)) throw new RepositoryError('invalid_status', 'That is not a supported decision.')
       unwrap(await guarded(() => Promise.resolve(c.rpc('admin_review_school_image', { p_image_id: requireId(imageId, 'image'), p_decision: decision }))), IMAGE_ERRORS)
+    },
+
+    async listImagesForExport({ schoolId, from, to } = {}) {
+      const dates = localDayBounds(from, to)
+      const c = requireClient(client)
+      if (schoolId === 'none') return [] // images always belong to a school
+      let q = c.from('school_images').select('id, original_name, created_at, school:schools(name)')
+      if (schoolId) q = q.eq('school_id', requireId(schoolId, 'school'))
+      if (dates.gte) q = q.gte('created_at', dates.gte)
+      if (dates.lt) q = q.lt('created_at', dates.lt)
+      const rows = unwrap(await guarded(() => Promise.resolve(q.order('created_at', { ascending: false }).order('id').limit(SCHOOL_IMAGE_EXPORT_LIMIT + 1)))) as
+        { id: string; original_name: string; school: { name: string } | null }[]
+      return rows.map((r) => ({ id: r.id, originalName: r.original_name, schoolName: r.school?.name ?? 'Unknown school' }))
+    },
+
+    async downloadImage(imageId, signal) {
+      const c = requireClient(client)
+      const id = requireId(imageId, 'image')
+      const row = unwrap(await guarded(() => Promise.resolve(c.from('school_images').select('storage_path').eq('id', id).maybeSingle()))) as { storage_path: string } | null
+      if (!row) return null
+      if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
+      const res = await guarded(() => c.storage.from(IMAGE_BUCKET).download(row.storage_path))
+      if (res.error) {
+        const e = res.error as { statusCode?: string | number; message?: string }
+        if (String(e.statusCode) === '404' || /not.?found/i.test(String(e.message ?? ''))) return null
+        throw toRepositoryError(res.error)
+      }
+      return res.data ?? null
     },
 
     async pendingImageCounts() {

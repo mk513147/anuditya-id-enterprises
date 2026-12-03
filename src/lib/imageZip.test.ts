@@ -2,7 +2,7 @@ import JSZip from 'jszip'
 import { describe, expect, it } from 'vitest'
 import { jpegFile, pngFile, webpFile } from '@/test/imageFixtures'
 import { buildZip, zipFile } from '@/test/zipFixtures'
-import { buildImageZip, ImageExportTooLarge, safeEntryName, type ImageExportItem } from './imageZipExport'
+import { buildImageZip, folderPath, ImageExportTooLarge, safeDataFileName, safeEntryName, safeFolder, type ImageExportItem } from './imageZipExport'
 import { checkEntryPath, readImageZip, ZIP_LIMITS, ZipImportError } from './zipImport'
 
 const rejection = (p: Promise<unknown>) => p.then(() => null, (e: unknown) => e)
@@ -156,7 +156,7 @@ describe('exporting images as a ZIP with their original names', () => {
     expect(report.renamed).toEqual([])
     const readme = await zip.file('README.txt')!.async('string')
     expect(readme).toMatch(/original names/)
-    expect(readme).toMatch(/Images included: 4/)
+    expect(readme).toMatch(/Files included: 4/)
   })
 
   it('duplicate names never overwrite: the first keeps its name, later ones get (2), (3); the mapping is reported', async () => {
@@ -187,7 +187,7 @@ describe('exporting images as a ZIP with their original names', () => {
     expect(report.missing).toEqual(['deleted.jpg'])
     expect(report.failed.map((f) => f.originalName)).toEqual(['flaky.jpg', 'fake.jpg'])
     const readme = await (await open(blob)).file('README.txt')!.async('string')
-    expect(readme).toMatch(/deleted\.jpg: the image no longer exists/)
+    expect(readme).toMatch(/deleted\.jpg: no stored copy exists/)
     expect(readme).toMatch(/flaky\.jpg: it could not be downloaded/)
     expect(readme).not.toMatch(/https?:|services\/|feedback\/|token=/)
   })
@@ -209,5 +209,41 @@ describe('exporting images as a ZIP with their original names', () => {
     const c2 = new AbortController()
     const e2 = await rejection(buildImageZip([item('a.jpg', jpegFile('a'))], { title: 'x', signal: c2.signal, onProgress: (p) => { if (p.stage === 'archive') c2.abort() } }))
     expect((e2 as DOMException).name).toBe('AbortError')
+  })
+})
+
+describe('admin Files ZIP: data files and school images in folders', () => {
+  const blobOf = (bytes: Uint8Array | string) => new Blob([bytes as BlobPart])
+  it('puts data files in "Data files" with their recorded extension and images per school; names stay unique per folder', async () => {
+    const { blob, report } = await buildImageZip([
+      { originalName: 'Class 9 list.xlsx', folder: 'Data files', dataType: 'xlsx', download: async () => blobOf('PK\u0003\u0004xlsx') },
+      { originalName: 'students', folder: 'Data files', dataType: 'csv', download: async () => blobOf('a,b\n1,2') },
+      { originalName: 'gate.jpg', folder: 'School images/St. Mary’s School', download: async () => blobOf(jpegFile('g')) },
+      { originalName: 'gate.jpg', folder: folderPath('School images', 'Green Valley / Annexe'), download: async () => blobOf(jpegFile('h')) },
+      { originalName: 'gate.jpg', folder: 'School images/St. Mary’s School', download: async () => blobOf(jpegFile('i')) },
+      { originalName: 'old.xls', folder: 'Data files', dataType: 'xls', download: async () => null },
+    ], { title: 'School files and images' })
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer())
+    const files = Object.keys(zip.files).filter((f) => !zip.files[f].dir).sort()
+    expect(files).toEqual([
+      'Data files/Class 9 list.xlsx',
+      'Data files/students.csv',
+      'README.txt',
+      'School images/Green Valley _ Annexe/gate.jpg',
+      'School images/St. Mary’s School/gate (2).jpg',
+      'School images/St. Mary’s School/gate.jpg',
+    ].sort())
+    expect(await zip.file('Data files/students.csv')!.async('string')).toBe('a,b\n1,2')
+    expect(report.missing).toEqual(['old.xls'])
+    expect(await zip.file('README.txt')!.async('string')).toMatch(/old\.xls: no stored copy exists/)
+  })
+
+  it('folder and data-file names are made safe', () => {
+    expect(safeFolder('School images/../../etc')).toBe('School images/etc')
+    expect(folderPath('School images', 'A/B\\C')).toBe('School images/A_B_C')
+    expect(safeFolder('A:B?/C')).toBe('A_B_/C')
+    expect(safeDataFileName('report', 'csv').name).toBe('report.csv')
+    expect(safeDataFileName('list.CSV', 'csv').name).toBe('list.CSV')
+    expect(safeDataFileName('virus.exe', 'xlsx').name).toBe('virus.exe.xlsx')
   })
 })

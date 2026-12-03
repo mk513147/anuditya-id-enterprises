@@ -304,6 +304,11 @@ export interface FileRepository {
    * and never stored, logged or put in the page URL. Rejects 'invalid_id' | 'not_found' | 'not_stored'.
    */
   getDownloadUrl(id: ID): Promise<string>
+  /**
+   * The stored file's bytes, with the administrator's session (no link is created), for the Files ZIP download.
+   * Resolves null when there is no stored copy (a metadata-only record, or the object is gone). Rejects 'not_found'.
+   */
+  downloadFile(id: ID, signal?: AbortSignal): Promise<Blob | null>
 }
 
 /**
@@ -390,6 +395,14 @@ export interface SchoolRepository {
   /** Schools with public image submissions waiting for review (administrator only). */
   pendingImageCounts(): Promise<{ schoolId: ID; schoolName: string; count: number }[]>
   /**
+   * School images for the Files ZIP download (administrator only), newest first, any review status. Filters: one school
+   * (or all), and an inclusive local-date range on when the image was added. At most SCHOOL_IMAGE_EXPORT_LIMIT + 1 rows,
+   * so a caller can tell the limit was reached. Rejects 'invalid_filter' for bad dates.
+   */
+  listImagesForExport(params?: { schoolId?: ID; from?: string; to?: string }): Promise<SchoolImageExportRow[]>
+  /** An image's bytes with the administrator's session, or null when the object no longer exists. */
+  downloadImage(imageId: ID, signal?: AbortSignal): Promise<Blob | null>
+  /**
    * PUBLIC "Submit School Images": one image for an active school, using the same bucket, checks and duplicate rule as
    * uploadImage. Stored as pending review, never primary. Resolves 'already_present' (and stores nothing) when the school
    * already has this exact image. Rejects 'invalid_input' | 'school_unavailable' | a transport error.
@@ -428,6 +441,13 @@ export type RecentSchool = Pick<School, 'id' | 'name' | 'code' | 'isActive' | 'c
  * The dashboard's widgets load independently, so one failing widget (e.g. a network error) shows its own error
  * and retry while the others still render.
  */
+export const SCHOOL_IMAGE_EXPORT_LIMIT = 300
+export interface SchoolImageExportRow {
+  id: ID
+  schoolName: string
+  originalName: string
+}
+
 /** The public forms protected by the anti-abuse check. */
 export type SubmissionScope = 'student' | 'feedback' | 'school-file' | 'school-image'
 

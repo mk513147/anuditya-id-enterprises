@@ -93,6 +93,26 @@ export function createSupabaseFileRepository(client: Client | null): FileReposit
       return readDetail(c, fileId)
     },
 
+    async downloadFile(id, signal) {
+      const c = requireClient(client)
+      const fileId = requireId(id, 'file')
+      const row = unwrap(
+        await guarded(() => Promise.resolve(c.from('uploaded_files').select('storage_state, storage_bucket, storage_path').eq('id', fileId).maybeSingle())),
+      ) as { storage_state: string; storage_bucket: string | null; storage_path: string | null } | null
+      if (!row) throw new RepositoryError('not_found', 'File not found.')
+      if (row.storage_state !== 'stored' || row.storage_bucket !== BUCKET || !row.storage_path) return null
+      const path = row.storage_path
+      if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
+      // Downloaded with the administrator's own session (the bucket's administrator read policy): no shareable link.
+      const res = await guarded(() => c.storage.from(BUCKET).download(path))
+      if (res.error) {
+        const e = res.error as { statusCode?: string | number; message?: string }
+        if (String(e.statusCode) === '404' || /not.?found/i.test(String(e.message ?? ''))) return null
+        throw toRepositoryError(res.error)
+      }
+      return res.data ?? null
+    },
+
     async getDownloadUrl(id) {
       const c = requireClient(client)
       const fileId = requireId(id, 'file')

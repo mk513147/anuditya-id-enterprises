@@ -66,3 +66,10 @@ describe('public Supabase settings', () => {
     expect(validateSupabaseConfig('https://abc.supabase.co', 'sb_secret_abc')).toEqual({ ok: false, reason: 'privileged_key' })
   })
 })
+
+describe('the test run never reaches a hosted project', () => {
+  it('tests always use demo data, whatever .env.local contains (vite.config.ts test.env)', async () => {
+    const { dataSource } = await import('@/services')
+    expect(dataSource).toBe('mock')
+  })
+})

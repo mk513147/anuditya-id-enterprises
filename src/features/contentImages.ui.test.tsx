@@ -10,11 +10,9 @@ import { FeedbackDetails } from '@/features/feedback/admin/FeedbackDetailDialog'
 import { feedbackColumns } from '@/features/feedback/admin/feedbackColumns'
 import { ServiceCard } from '@/features/services/ServiceCard'
 import { serviceColumns } from '@/features/services/admin/serviceColumns'
-import { DRAFT_DESCRIPTION, draftServiceInput, numberedTitle, titleFromFileName } from '@/features/services/admin/serviceZipImport'
 import { QuoteContext } from '@/features/quote/quoteContext'
 import type { Feedback, Service } from '@/types'
 import { feedbackSchema } from '@/validations/feedback'
-import { serviceInputSchema } from '@/validations/service'
 
 const service = (over: Partial<Service> = {}): Service => ({
   id: 's1', slug: 's1', title: 'ID Cards', tagline: 'Student', category: 'id-cards', description: 'Student identity cards.', icon: 'id-card', enabled: true, order: 1, ...over,
@@ -119,21 +117,3 @@ describe('the anti-abuse check (Turnstile) on public forms', () => {
   })
 })
 
-describe('services from a ZIP: drafts named after their files', () => {
-  it('derives a valid service name from a file name', () => {
-    expect(titleFromFileName('School_ID-cards 2026.jpg')).toBe('School ID cards 2026')
-    expect(titleFromFileName('ab.png')).toBe('Service ab')
-    expect(titleFromFileName('विद्यालय फोटो.webp')).toBe('विद्यालय फोटो')
-    expect(titleFromFileName(`${'x'.repeat(80)}.jpg`)).toHaveLength(60)
-    expect(numberedTitle('Banner', 1)).toBe('Banner')
-    expect(numberedTitle('Banner', 2)).toBe('Banner (2)')
-    expect(numberedTitle('x'.repeat(60), 3)).toHaveLength(60)
-  })
-
-  it('a draft is DISABLED (never public) and passes the normal service rules', () => {
-    const draft = draftServiceInput(titleFromFileName('Annual Function.jpg'), 'school-materials', 'school')
-    expect(draft).toMatchObject({ enabled: false, description: DRAFT_DESCRIPTION })
-    expect(draft.image).toBeUndefined()
-    expect(serviceInputSchema.safeParse(draft).success).toBe(true)
-  })
-})

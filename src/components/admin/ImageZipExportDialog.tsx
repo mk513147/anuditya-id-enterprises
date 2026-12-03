@@ -1,9 +1,9 @@
 import { Download, Loader2 } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { downloadBlob, exportDate } from '@/lib/download'
-import type { ImageExportItem, ImageExportReport } from '@/lib/imageZipExport'
+import type { IMAGE_EXPORT_LIMITS, ImageExportItem, ImageExportReport } from '@/lib/imageZipExport'
 import { describeError } from '@/services/errors'
 
 interface Props {
@@ -16,6 +16,11 @@ interface Props {
   fileBase: string
   /** Loads the images to export (administrator only; the repositories enforce it). */
   loadItems: () => Promise<ImageExportItem[]>
+  /** Replaces the default explanation (for exports that are not only images). */
+  description?: ReactNode
+  /** What the items are called in progress and result texts (default "image"). */
+  noun?: string
+  limits?: typeof IMAGE_EXPORT_LIMITS
 }
 
 type Phase =
@@ -27,7 +32,7 @@ type Phase =
  * Downloads images as one ZIP under their original file names. Progress, Cancel (stops downloading; no file is saved
  * after Cancel), and a report of renamed, missing and failed images. The ZIP code is loaded only when used.
  */
-export function ImageZipExportDialog({ open, onClose, title, scope, fileBase, loadItems }: Props) {
+export function ImageZipExportDialog({ open, onClose, title, scope, fileBase, loadItems, description, noun = 'image', limits }: Props) {
   const [phase, setPhase] = useState<Phase>({ kind: 'ready' })
   const [error, setError] = useState<string | null>(null)
   const abort = useRef<AbortController | null>(null)
@@ -45,18 +50,19 @@ export function ImageZipExportDialog({ open, onClose, title, scope, fileBase, lo
     const ctrl = new AbortController()
     abort.current = ctrl
     setError(null)
-    setPhase({ kind: 'working', text: 'Finding the images…', percent: 2 })
+    setPhase({ kind: 'working', text: `Finding the ${noun}s…`, percent: 2 })
     try {
       const items = await loadItems()
       if (ctrl.signal.aborted) return
       const { buildImageZip } = await import('@/lib/imageZipExport')
       const { blob, report } = await buildImageZip(items, {
         title,
+        limits,
         signal: ctrl.signal,
         onProgress: (p) => {
           if (ctrl.signal.aborted) return
           setPhase(p.stage === 'images'
-            ? { kind: 'working', text: `Downloading images… ${p.done} of ${p.total}`, percent: 5 + Math.round((p.done / Math.max(1, p.total)) * 80) }
+            ? { kind: 'working', text: `Downloading ${noun}s… ${p.done} of ${p.total}`, percent: 5 + Math.round((p.done / Math.max(1, p.total)) * 80) }
             : { kind: 'working', text: 'Building the ZIP file…', percent: 85 + Math.round(p.done * 0.15) })
         },
       })
@@ -81,8 +87,12 @@ export function ImageZipExportDialog({ open, onClose, title, scope, fileBase, lo
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
-            Downloads the uploaded images of {scope} as one ZIP file. Each image keeps the file name it had when it was uploaded; image links are not
-            included (they are not stored here).
+            {description ?? (
+              <>
+                Downloads the uploaded images of {scope} as one ZIP file. Each image keeps the file name it had when it was uploaded; image links are not
+                included (they are not stored here).
+              </>
+            )}
           </DialogDescription>
         </DialogHeader>
 
@@ -97,7 +107,7 @@ export function ImageZipExportDialog({ open, onClose, title, scope, fileBase, lo
         {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-destructive">{error}</p>}
         {phase.kind === 'done' && (
           <div role="status" className="space-y-2 text-sm" data-testid="zip-export-result">
-            <p className="font-semibold text-navy-900">Downloaded {phase.report.included.length} image{phase.report.included.length === 1 ? '' : 's'}.</p>
+            <p className="font-semibold text-navy-900">Downloaded {phase.report.included.length} {noun}{phase.report.included.length === 1 ? '' : 's'}.</p>
             {phase.report.renamed.length > 0 && (
               <div>
                 <p className="font-medium">Names adjusted so no file overwrites another:</p>
@@ -110,7 +120,7 @@ export function ImageZipExportDialog({ open, onClose, title, scope, fileBase, lo
               <div>
                 <p className="font-medium text-destructive">Not included:</p>
                 <ul className="mt-1 max-h-40 space-y-0.5 overflow-y-auto text-xs text-muted-ink">
-                  {phase.report.missing.map((m, i) => <li key={`m${i}`} className="[overflow-wrap:anywhere]">{m}: no longer exists</li>)}
+                  {phase.report.missing.map((m, i) => <li key={`m${i}`} className="[overflow-wrap:anywhere]">{m}: no stored copy</li>)}
                   {phase.report.failed.map((f, i) => <li key={`f${i}`} className="[overflow-wrap:anywhere]">{f.originalName}: {f.reason}</li>)}
                 </ul>
               </div>

@@ -202,3 +202,35 @@ describe('student photos for the export (Supabase)', () => {
     expect(isRepositoryError(await rejection(repos.studentRepository.downloadPhotos(['11111111-1111-4111-8111-111111111111'], { concurrency: 1, onPhoto: () => {} })), 'permission_denied')).toBe(true)
   })
 })
+
+describe('admin Files ZIP: stored files and school images (Supabase)', () => {
+  const FILE = 'f0000000-0000-4000-8000-000000000001'
+  it('downloads a stored data file with the administrator session; null for metadata-only or a missing object', async () => {
+    const stored = setup((c) => (c.kind === 'from' ? { data: { storage_state: 'stored', storage_bucket: 'school-uploads', storage_path: `incoming/${IMAGE}.csv` } } : c.kind === 'download' ? { data: new Blob(['a,b']) } : undefined))
+    expect(await (await stored.repos.fileRepository.downloadFile(FILE))!.text()).toBe('a,b')
+    expect(stored.calls.find((c) => c.kind === 'download')).toMatchObject({ target: 'school-uploads', args: { path: `incoming/${IMAGE}.csv` } })
+    expect(stored.calls.some((c) => c.kind === 'signedUrl' || c.kind === 'signedUrls')).toBe(false) // no shareable link
+    const meta = setup((c) => (c.kind === 'from' ? { data: { storage_state: 'metadata_only', storage_bucket: null, storage_path: null } } : undefined))
+    expect(await meta.repos.fileRepository.downloadFile(FILE)).toBeNull()
+    expect(meta.calls.some((c) => c.kind === 'download')).toBe(false)
+    const gone = setup((c) => (c.kind === 'from' ? { data: { storage_state: 'stored', storage_bucket: 'school-uploads', storage_path: 'incoming/x.csv' } } : c.kind === 'download' ? { error: { statusCode: '404', message: 'Object not found' } } : undefined))
+    expect(await gone.repos.fileRepository.downloadFile(FILE)).toBeNull()
+    const none = setup(() => ({ data: null }))
+    expect(isRepositoryError(await rejection(none.repos.fileRepository.downloadFile(FILE)), 'not_found')).toBe(true)
+  })
+
+  it('lists school images for the export with explicit columns, the school and date filters, and a cap; downloads by id', async () => {
+    const { repos, calls } = setup((c) => (c.kind === 'from' && c.target === 'school_images' && opArgs(c, 'select')[0][0] !== 'storage_path'
+      ? { data: [{ id: IMAGE, original_name: 'Front gate.jpg', created_at: 'now', school: { name: 'Image School' } }] }
+      : c.kind === 'from' ? { data: { storage_path: `schools/${SCHOOL}/x.jpg` } } : c.kind === 'download' ? { data: new Blob(['img']) } : undefined))
+    expect(await repos.schoolRepository.listImagesForExport({ schoolId: SCHOOL, from: '2026-11-01', to: '2026-11-30' })).toEqual([{ id: IMAGE, originalName: 'Front gate.jpg', schoolName: 'Image School' }])
+    const q = calls.find((c) => c.kind === 'from')!
+    expect(opArgs(q, 'select')[0][0]).not.toContain('*')
+    expect(opArgs(q, 'eq')).toContainEqual(['school_id', SCHOOL])
+    expect(q.ops.map((o) => o.op)).toEqual(expect.arrayContaining(['gte', 'lt', 'limit']))
+    expect(await (await repos.schoolRepository.downloadImage(IMAGE))!.text()).toBe('img')
+    expect(calls.find((c) => c.kind === 'download')).toMatchObject({ target: 'school-images' })
+    expect(await setup().repos.schoolRepository.listImagesForExport({ schoolId: 'none' })).toEqual([])
+    expect(isRepositoryError(await rejection(setup().repos.schoolRepository.listImagesForExport({ from: '2026-12-31', to: '2026-01-01' })), 'invalid_filter')).toBe(true)
+  })
+})

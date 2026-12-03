@@ -1,4 +1,4 @@
-import { Download, FileArchive, Plus } from 'lucide-react'
+import { Download, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { AdminCard, AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { DataTable } from '@/components/admin/DataTable'
@@ -12,7 +12,6 @@ import { useAdminServices } from '@/features/services/adminHooks'
 import { ServiceFilters } from '@/features/services/admin/ServiceFilters'
 import { ServiceFormDialog } from '@/features/services/admin/ServiceFormDialog'
 import { ServicePreviewDialog } from '@/features/services/admin/ServicePreviewDialog'
-import { ServiceZipImportDialog } from '@/features/services/admin/ServiceZipImportDialog'
 import { ServiceToggleDialog } from '@/features/services/admin/ServiceToggleDialog'
 import { serviceColumns, serviceRowActions, type ServiceActionHandler } from '@/features/services/admin/serviceColumns'
 import { toServiceListParams, useServiceFilters } from '@/features/services/admin/useServiceFilters'
@@ -30,7 +29,6 @@ export function AdminServicesPage() {
   const [form, setForm] = useState<{ service?: Service } | null>(null)
   const [preview, setPreview] = useState<Service | null>(null)
   const [toggle, setToggle] = useState<Service | null>(null)
-  const [zipImport, setZipImport] = useState(false)
   const [zipExport, setZipExport] = useState(false)
   const c = data?.counts
 
@@ -64,9 +62,6 @@ export function AdminServicesPage() {
           <>
             <Button size="lg" onClick={() => setForm({})}>
               <Plus aria-hidden /> Add service
-            </Button>
-            <Button size="lg" variant="outline" onClick={() => setZipImport(true)}>
-              <FileArchive aria-hidden /> Import ZIP
             </Button>
             <Button size="lg" variant="outline" onClick={() => setZipExport(true)} disabled={!data || data.total === 0}>
               <Download aria-hidden /> Download images (ZIP)
@@ -140,7 +135,6 @@ export function AdminServicesPage() {
       <ServiceFormDialog open={form !== null} onOpenChange={(o) => !o && setForm(null)} service={form?.service} />
       <ServicePreviewDialog service={preview} onClose={() => setPreview(null)} />
       <ServiceToggleDialog service={toggle} onClose={() => setToggle(null)} />
-      <ServiceZipImportDialog open={zipImport} onClose={() => setZipImport(false)} />
       <ImageZipExportDialog
         open={zipExport}
         onClose={() => setZipExport(false)}

@@ -1,6 +1,8 @@
+import { Download } from 'lucide-react'
 import { useState } from 'react'
 import { AdminCard, AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { DataTable } from '@/components/admin/DataTable'
+import { ImageZipExportDialog } from '@/components/admin/ImageZipExportDialog'
 import { Pagination } from '@/components/admin/Pagination'
 import { StatCard } from '@/components/admin/StatCard'
 import { EmptyState, ErrorState, SkeletonBlock } from '@/components/shared/QueryState'
@@ -14,10 +16,15 @@ import { fileStatGroups } from '@/features/uploads/admin/fileStats'
 import { toFileListParams, useFileFilters } from '@/features/uploads/admin/useFileFilters'
 import { usePageTitle } from '@/hooks/usePageTitle'
 import { formatBytes } from '@/lib/format'
-import { dataSource } from '@/services'
-import { describeError, isRepositoryError } from '@/services/errors'
+import { IMAGE_EXPORT_LIMITS, folderPath, type ImageExportItem } from '@/lib/imageZipExport'
+import { dataSource, fileRepository, schoolRepository } from '@/services'
+import { RepositoryError, describeError, isRepositoryError } from '@/services/errors'
+import { SCHOOL_IMAGE_EXPORT_LIMIT } from '@/services/types'
 
 const PAGE_SIZE = 10
+/** At most this many data files in one ZIP (plus up to SCHOOL_IMAGE_EXPORT_LIMIT school images). */
+const FILE_EXPORT_LIMIT = 300
+const EXPORT_LIMITS = { ...IMAGE_EXPORT_LIMITS, maxImages: FILE_EXPORT_LIMIT + SCHOOL_IMAGE_EXPORT_LIMIT }
 
 export function AdminFilesPage() {
   usePageTitle('Files – Admin')
@@ -25,8 +32,31 @@ export function AdminFilesPage() {
   const { data, error, isPending, isError, isFetching, refetch } = useAdminFiles(toFileListParams(filters, PAGE_SIZE))
   const { data: schools = [] } = useSchools({})
   const [openId, setOpenId] = useState<string | null>(null)
+  const [zipExport, setZipExport] = useState(false)
   const stats = data?.counts ? fileStatGroups(data.counts) : undefined
   const columns = fileColumns((f) => setOpenId(f.id))
+
+  /**
+   * Everything the ZIP should hold: the data files matching the current filters (all pages), in "Data files", and the
+   * school images of the same school (or all schools) and date range, in "School images/<school>". The administrator's
+   * own session downloads each file; nothing gets a shareable link.
+   */
+  const exportItems = async (): Promise<ImageExportItem[]> => {
+    const base = toFileListParams({ ...filters, page: 1 }, 100)
+    const files = []
+    for (let page = 1; ; page++) {
+      const res = await fileRepository.list({ ...base, page, pageSize: 100 })
+      files.push(...res.items)
+      if (files.length > FILE_EXPORT_LIMIT) throw new RepositoryError('invalid_filter', `More than ${FILE_EXPORT_LIMIT} data files match. Narrow the filters (for example a school or a date range) and download in parts.`)
+      if (page >= res.totalPages) break
+    }
+    const images = await schoolRepository.listImagesForExport({ schoolId: base.schoolId, from: base.from, to: base.to })
+    if (images.length > SCHOOL_IMAGE_EXPORT_LIMIT) throw new RepositoryError('invalid_filter', `More than ${SCHOOL_IMAGE_EXPORT_LIMIT} school images match. Choose a school or a date range and download in parts.`)
+    return [
+      ...files.map((f) => ({ originalName: f.originalName, folder: 'Data files', dataType: f.type, download: (signal?: AbortSignal) => fileRepository.downloadFile(f.id, signal) })),
+      ...images.map((i) => ({ originalName: i.originalName, folder: folderPath('School images', i.schoolName), download: (signal?: AbortSignal) => schoolRepository.downloadImage(i.id, signal) })),
+    ]
+  }
 
   return (
     <>
@@ -39,6 +69,11 @@ export function AdminFilesPage() {
           ) : (
             'Review the school data files that have been submitted.'
           )
+        }
+        actions={
+          <Button size="lg" variant="outline" onClick={() => setZipExport(true)} disabled={!data}>
+            <Download aria-hidden /> Download ZIP
+          </Button>
         }
       />
 
@@ -99,6 +134,24 @@ export function AdminFilesPage() {
       </AdminCard>
 
       <FileDetailDialog id={openId} onClose={() => setOpenId(null)} />
+      <ImageZipExportDialog
+        open={zipExport}
+        onClose={() => setZipExport(false)}
+        title="School files and images"
+        scope={hasActiveFilters ? 'the current filters' : 'all schools'}
+        fileBase="school-files"
+        noun="file"
+        limits={EXPORT_LIMITS}
+        loadItems={exportItems}
+        description={
+          <>
+            Downloads, as one ZIP file, the school data files matching {hasActiveFilters ? 'the current filters' : 'all files'} (folder “Data files”) and the
+            school images of {filters.school && filters.school !== 'none' ? 'the selected school' : 'every school'}
+            {filters.from || filters.to ? ' in the selected date range' : ''} (folders “School images/&lt;school&gt;”). Every file keeps the name it was
+            uploaded with. Records without a stored copy are listed in README.txt.
+          </>
+        }
+      />
     </>
   )
 }

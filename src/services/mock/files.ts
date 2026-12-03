@@ -147,6 +147,11 @@ export const mockFileRepository: FileRepository = {
     return toDetail(file)
   },
 
+  async downloadFile(id: ID) {
+    await mockFileRepository.getDetail(id) // invalid_id / not_found first
+    return null // demo data keeps the details of each upload only, never the file itself
+  },
+
   async getDownloadUrl(id: ID) {
     await mockFileRepository.getDetail(id) // invalid_id / not_found first
     // Demo data keeps metadata only, so there are never bytes to download.

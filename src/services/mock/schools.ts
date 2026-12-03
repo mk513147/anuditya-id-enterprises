@@ -1,11 +1,12 @@
 import { delay } from '@/lib/delay'
+import { localDateISO } from '@/lib/format'
 import { nextFreeSlug } from '@/lib/slug'
 import type { School, SchoolImage, SchoolInput } from '@/types'
 import { normalizeContact } from '@/validations/fileSubmission'
 import { inspectImage, schoolImageSubmissionSchema } from '@/validations/schoolImage'
 import { parseInput } from '../validate'
 import { RepositoryError } from '../errors'
-import type { SchoolRepository } from '../types'
+import { SCHOOL_IMAGE_EXPORT_LIMIT, type SchoolRepository } from '../types'
 import { db } from './db'
 
 const clean = (input: SchoolInput): SchoolInput => ({
@@ -191,6 +192,28 @@ export const mockSchoolRepository: SchoolRepository = {
     if (image.source === 'admin' && decision === 'pending') throw new RepositoryError('invalid_input', 'Only submitted images can be sent back for review.')
     image.reviewStatus = decision
     image.reviewedAt = decision === 'pending' ? undefined : new Date().toISOString()
+  },
+
+  async listImagesForExport({ schoolId, from, to } = {}) {
+    await delay(150)
+    for (const d of [from, to]) if (d && !/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new RepositoryError('invalid_filter', 'Dates must be real calendar dates.')
+    if (from && to && from > to) throw new RepositoryError('invalid_filter', 'The "from" date must not be after the "to" date.')
+    const day = (iso: string) => localDateISO(iso)
+    return db.schoolImages
+      .filter((i) => (!schoolId ? true : i.schoolId === schoolId) && (!from || day(i.createdAt) >= from) && (!to || day(i.createdAt) <= to))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, SCHOOL_IMAGE_EXPORT_LIMIT + 1)
+      .map((i) => ({ id: i.id, originalName: i.originalName, schoolName: db.schools.find((s) => s.id === i.schoolId)?.name ?? 'Unknown school' }))
+  },
+
+  async downloadImage(imageId) {
+    const image = db.schoolImages.find((i) => i.id === imageId)
+    if (!image?.url) return null
+    try {
+      return await (await fetch(image.url)).blob() // the demo keeps each image as a browser object URL
+    } catch {
+      return null
+    }
   },
 
   async pendingImageCounts() {

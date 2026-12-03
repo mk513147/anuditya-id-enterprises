@@ -22,7 +22,7 @@ export function AdvertisementPage() {
         breadcrumb="Advertisement"
         eyebrow="Offers & Updates"
         title="Our Offers & Updates"
-        description="Current offers and updates from Anuditya ID Enterprises for schools, colleges and organisations."
+        description="Current offers and updates from Anuditya ID Solutions for schools, colleges and organisations."
       />
 
       <section aria-label="Offers" className="container-page py-10 sm:py-14">

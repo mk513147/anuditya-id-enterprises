@@ -78,6 +78,7 @@ export const mockStudentRepository: StudentRepository = {
       referenceNo,
       // The prototype keeps the photo only as a browser object URL, valid until the page is refreshed.
       photoUrl: typeof URL.createObjectURL === 'function' ? URL.createObjectURL(photo) : undefined,
+      photoOriginalName: input.photo.name || undefined,
       submittedAt,
       updatedAt: submittedAt,
       isArchived: false,

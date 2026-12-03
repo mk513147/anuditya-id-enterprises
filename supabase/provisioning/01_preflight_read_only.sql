@@ -20,14 +20,14 @@ cfg as (
     case when '<INTENDED_ADMIN_EMAIL>'   like '<%' then null else lower(btrim('<INTENDED_ADMIN_EMAIL>')) end as email
 ),
 
--- The 23 migration versions in this repository (supabase/migrations/), in order. A repository test keeps this list in sync.
+-- The 24 migration versions in this repository (supabase/migrations/), in order. A repository test keeps this list in sync.
 expected as (
   select array[
     '20261011150001', '20261011150002', '20261011150003', '20261011150004', '20261011150005', '20261011150006',
     '20261011150007', '20261011150008', '20261011150009', '20261011150010', '20261011150011', '20261011160001',
     '20261012090001', '20261013090001', '20261014090001', '20261015090001', '20261016090001',
     '20261017090001', '20261018090001', '20261019090001', '20261020090001', '20261021090001',
-    '20261022090001'
+    '20261022090001', '20261023090001'
   ]::text[] as versions
 ),
 

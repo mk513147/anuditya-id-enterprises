@@ -6,5 +6,5 @@
  */
 export const SITE_ASSETS: { heroImage?: string; heroImageAlt: string } = {
   heroImage: undefined,
-  heroImageAlt: 'Student ID cards, lanyards, school diary, magazine and prospectus printed by Anuditya ID Enterprises',
+  heroImageAlt: 'Student ID cards, lanyards, school diary, magazine and prospectus printed by Anuditya ID Solutions',
 }

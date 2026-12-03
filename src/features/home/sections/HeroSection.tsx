@@ -1,5 +1,5 @@
 import { motion, useReducedMotion } from 'motion/react'
-import { CheckCircle2 } from 'lucide-react'
+import { Award, CheckCircle2, GraduationCap, Zap } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { WhatsAppButton } from '@/components/shared/WhatsAppButton'
 import { Button } from '@/components/ui/button'
@@ -22,12 +22,12 @@ export function HeroSection() {
       <div aria-hidden className="absolute -left-24 top-0 size-96 rounded-full bg-royal-600/25 blur-3xl" />
       <div aria-hidden className="absolute inset-0 opacity-[0.06] [background-image:radial-gradient(#fff_1px,transparent_1px)] [background-size:22px_22px]" />
 
-      <div className="container-page relative grid items-center gap-10 py-10 sm:py-14 lg:grid-cols-[1.05fr_1fr] lg:gap-6 lg:py-20">
+      <div className="relative mx-auto grid w-full max-w-[1680px] items-center gap-10 px-4 py-10 sm:px-6 sm:py-14 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)] lg:gap-8 2xl:grid-cols-[minmax(0,0.6fr)_minmax(0,1fr)] 2xl:gap-6 lg:px-8 lg:py-16 xl:px-12 xl:py-20">
         <div className="min-w-0">
           <motion.p {...item(0)} className="mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold text-white/80 sm:text-sm">
-            <span className="rounded-full bg-white/10 px-3 py-1 ring-1 ring-white/15">Premium Quality</span>
-            <span className="rounded-full bg-white/10 px-3 py-1 ring-1 ring-white/15">Fast Service</span>
-            <span className="rounded-full bg-white/10 px-3 py-1 ring-1 ring-white/15">Trusted by Schools &amp; Colleges</span>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 ring-1 ring-white/15"><Award className="size-4 text-gold-400" aria-hidden />Premium Quality</span>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 ring-1 ring-white/15"><Zap className="size-4 text-gold-400" aria-hidden />Fast Service</span>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 ring-1 ring-white/15"><GraduationCap className="size-4 text-gold-400" aria-hidden />Trusted by Schools &amp; Colleges</span>
           </motion.p>
 
           <motion.p {...item(0.05)} className="font-display text-lg font-extrabold text-gold-400 sm:text-xl">
@@ -36,8 +36,9 @@ export function HeroSection() {
           <motion.h1 {...item(0.1)} id="hero-title" className="mt-1 text-balance text-[2rem] font-extrabold leading-[1.1] text-white min-[400px]:text-4xl sm:text-5xl xl:text-[3.4rem]">
             Premium ID Card &amp; Printing Solutions
           </motion.h1>
-          <motion.p {...item(0.15)} className="mt-3 font-display text-base font-semibold text-gold-400 sm:text-lg">
+          <motion.p {...item(0.15)} className="mt-3 flex items-center gap-4 font-display text-base font-semibold text-gold-400 sm:text-lg">
             {BUSINESS.tagline}
+            <span aria-hidden className="hidden h-px w-24 bg-gradient-to-r from-gold-400 to-transparent min-[420px]:block sm:w-40" />
           </motion.p>
 
           <motion.ul {...item(0.2)} aria-label="What we do" className="mt-5 flex max-w-xl flex-wrap gap-2">

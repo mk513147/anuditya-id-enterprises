@@ -68,7 +68,12 @@ class Refusal extends Error {
 const refuse = (status: number, code: string, message: string, extra: Record<string, unknown> = {}) => new Refusal(status, code, message, extra)
 const VERIFY_FAILED = () => refuse(403, 'verification_failed', 'The security check expired or was not completed. Please complete it again and resubmit.')
 
-/** A display name for a stored file: no folders, control or direction-override characters, angle brackets. */
+/**
+ * The ORIGINAL file name as the uploader chose it, for display to the administrator: spaces, Unicode, capitalisation and
+ * the extension are kept exactly. Only what a stored name may not contain is removed: any folder part, control and
+ * direction-override characters, angle brackets. At most 255 characters (whole characters, never half of one). It is
+ * display metadata only: never a storage path (the gateway chooses those) and never trusted as the file's type.
+ */
 export function safeName(raw: unknown, fallback: string): string {
   const base = String(raw ?? '').split(/[\\/]/).pop() ?? ''
   const cleaned = [...base]
@@ -78,8 +83,8 @@ export function safeName(raw: unknown, fallback: string): string {
     })
     .join('')
     .trim()
-    .slice(0, 255)
-  return cleaned && cleaned !== '.' && cleaned !== '..' ? cleaned : fallback
+  const limited = [...cleaned].slice(0, 255).join('').trim()
+  return limited && limited !== '.' && limited !== '..' ? limited : fallback
 }
 
 /** Replaces the extension with the one the content really has (the stored name never claims another type). */
@@ -240,6 +245,10 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
     if (error) throw fromDatabase(error, 'photo')
     const r = (data as { reference_no: string; submitted_at: string; school_name: string }[] | null)?.[0]
     if (!r) throw refuse(500, 'unknown', 'The submission could not be confirmed. Please try again.')
+    // The photo's original file name, for the administrator (migration 20261023090001). Best effort: the submission has
+    // already succeeded, so a failure here (e.g. the migration not applied yet) is logged, never shown as an error.
+    const named = await backend.rpc('gateway_record_student_photo_name', { p_photo_path: path, p_original_name: safeName(photo.name, `photo.${img.ext}`) }).catch(() => null)
+    if (!named || named.error) log({ event: 'photo_name_not_recorded', action: 'student' })
     return { referenceNo: r.reference_no, submittedAt: r.submitted_at, schoolName: r.school_name }
   }
 
@@ -257,7 +266,7 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
     if (photo) {
       const img = await image(photo, CONTENT_IMAGE, 'image')
       path = `feedback/${requestId}/${requestId}.${img.ext}`
-      name = withExtension(safeName(photo.name, `photo.${img.ext}`), img.ext, ['jpg', 'jpeg', 'png', 'webp'])
+      name = safeName(photo.name, `photo.${img.ext}`)
       await backend.upload('content-images', path, img.data, img.mime, '0')
     }
     const { data, error } = await backend.rpc('submit_feedback', {
@@ -315,7 +324,7 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
     await backend.upload('school-images', path, img.data, img.mime, '3600')
     const { data, error } = await backend.rpc('submit_school_image', {
       p_school_id: schoolId, p_contact_person: text(form, 'contactPerson', 200), p_contact_details: text(form, 'contactDetails', 200),
-      p_storage_path: path, p_original_name: withExtension(safeName(upload.name, `image.${img.ext}`), img.ext, ['jpg', 'jpeg', 'png', 'webp']),
+      p_storage_path: path, p_original_name: safeName(upload.name, `image.${img.ext}`),
       p_sha256: img.sha256, p_note: text(form, 'note', 1000) || null,
     })
     if (error) throw fromDatabase(error, 'file')
@@ -335,7 +344,7 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
     const upload = file(form, 'file')
     if (!upload) throw refuse(400, 'invalid_input', 'Please choose an image.', { field: 'file' })
     const img = await image(upload, CONTENT_IMAGE, 'file')
-    const name = withExtension(safeName(upload.name, `image.${img.ext}`), img.ext, ['jpg', 'jpeg', 'png', 'webp'])
+    const name = safeName(upload.name, `image.${img.ext}`)
     const bucket = target === 'service' ? 'content-images' : 'school-images'
     const path = `${target === 'service' ? 'services' : 'schools'}/${id}/${crypto.randomUUID()}.${img.ext}`
     await backend.upload(bucket, path, img.data, img.mime, target === 'service' ? '0' : '3600')

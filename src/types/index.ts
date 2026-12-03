@@ -75,6 +75,8 @@ export interface Student {
   address: string
   mobile: string
   photoUrl?: string
+  /** The photo's file name as the uploader chose it (administrator only; absent for older records). Display only. */
+  photoOriginalName?: string
   // Optional details (not yet confirmed as mandatory by the client)
   bloodGroup?: string
   houseName?: string
@@ -111,7 +113,7 @@ export type StudentEditInput = Pick<
 /** What the UI submits. The photo is required; the repository decides how to store it. */
 export type StudentSubmission = Omit<
   Student,
-  'id' | 'referenceNo' | 'submittedAt' | 'updatedAt' | 'isArchived' | 'archivedAt' | 'photoUrl' | 'approvalStatus' | 'reviewedAt'
+  'id' | 'referenceNo' | 'submittedAt' | 'updatedAt' | 'isArchived' | 'archivedAt' | 'photoUrl' | 'photoOriginalName' | 'approvalStatus' | 'reviewedAt'
 > & {
   photo: File
   /** Proof of a completed anti-abuse check (live data only; see SubmissionTicket). */

@@ -216,12 +216,13 @@ export async function readImageZip(
       skipped.push({ name: path.name, reason: 'Not an image (only JPEG, PNG or WebP)' })
       continue
     }
-    const key = path.name.toLowerCase()
-    if (seen.has(key)) {
-      skipped.push({ name: entry.rawName, reason: 'Duplicate file name in the archive (the first one is used)' })
+    // The same file name in different folders (e.g. class-a/photo.jpg and class-b/photo.jpg) is allowed: each image
+    // becomes its own record with its own name. The exact same entry path twice is a malformed archive: skipped.
+    if (seen.has(entry.rawName)) {
+      skipped.push({ name: entry.rawName, reason: 'Listed twice in the archive (the first one is used)' })
       continue
     }
-    seen.add(key)
+    seen.add(entry.rawName)
     if (entry.method !== 0 && entry.method !== 8) {
       skipped.push({ name: path.name, reason: 'Unsupported compression method' })
       continue
@@ -262,7 +263,8 @@ export async function readImageZip(
         skipped.push({ name, reason: `Same picture as ${hashes.get(check.sha256)}` })
       } else {
         hashes.set(check.sha256, name)
-        images.push({ name, file: new File([check.data], name, { type: check.type.mime }), sha256: check.sha256 })
+        // A distinct timestamp per image keeps two images with the same name apart in the upload list.
+        images.push({ name, file: new File([check.data], name, { type: check.type.mime, lastModified: Date.now() + images.length }), sha256: check.sha256 })
       }
     } catch (e) {
       if (e instanceof ZipImportError || (e instanceof DOMException && e.name === 'AbortError')) throw e

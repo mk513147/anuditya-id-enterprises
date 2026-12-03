@@ -1,7 +1,7 @@
 import { DEFAULT_LIMITS, type GatewayConfig } from '../_shared/config.ts'
 import { processImage } from '../_shared/image.ts'
 import { assert, assertEquals, bytesInclude, makeImage, makeJpeg } from '../_shared/testing.ts'
-import { createHandler, type Backend, type RpcError } from './handler.ts'
+import { createHandler, safeName, type Backend, type RpcError } from './handler.ts'
 
 const ORIGIN = 'https://site.example'
 const SCHOOL = '11111111-1111-4111-8111-111111111111'
@@ -181,7 +181,7 @@ Deno.test('feedback: an image link is never forwarded; an uploaded photo is vali
   const call = h.rpcCalls.find((c) => c.name === 'submit_feedback')!
   assert(!('p_image_url' in call.args) && !JSON.stringify(call.args).includes('evil.example'), 'no link reaches the database')
   assertEquals(call.args.p_image_path, `feedback/${requestId}/${requestId}.jpg`, 'path chosen by the gateway; type from the content, not the name')
-  assertEquals(call.args.p_image_name, 'holiday.jpg', 'the stored name carries the real extension')
+  assertEquals(call.args.p_image_name, 'holiday.png', 'the original name is kept exactly (display only); the type and the stored key come from the content')
   const stored = h.uploads.get(`content-images/feedback/${requestId}/${requestId}.jpg`)!
   assertEquals(stored.contentType, 'image/jpeg')
   assert(!bytesInclude(stored.data, 'II*\0') && !bytesInclude(stored.data, 'secret'), 'stored without the original EXIF (GPS) block or the comment')
@@ -335,4 +335,89 @@ Deno.test('a school computer room can submit the full 60 student forms per hour,
   assertEquals(results.filter((r) => r === 'ok').length, 60, 'all 60 allowed submissions went through')
   assertEquals(results[60], 'student 429', 'the 61st is refused by the student limit, not by the session limit')
   assertEquals(h.counters.get([...h.counters.keys()].find((k) => k.startsWith('session:ip:'))!), 61)
+})
+
+// ------------------------------------------------------------------------------------------------ original file names
+Deno.test('safeName: keeps spaces, Unicode, capitals and the extension; removes folders, controls, direction overrides and angle brackets', () => {
+  assertEquals(safeName('Mohit Kumar.jpg', 'x'), 'Mohit Kumar.jpg')
+  assertEquals(safeName('Rahul Sharma.PNG', 'x'), 'Rahul Sharma.PNG')
+  assertEquals(safeName('प्रिया सिंह.jpeg', 'x'), 'प्रिया सिंह.jpeg')
+  assertEquals(safeName('C:\\Users\\me\\Pictures\\Priya Singh.jpeg', 'x'), 'Priya Singh.jpeg', 'a Windows folder part is dropped')
+  assertEquals(safeName('../../etc/passwd', 'x'), 'passwd')
+  assertEquals(safeName('a\u0000b\u202Ecod.jpg', 'x'), 'abcod.jpg')
+  assertEquals(safeName('<img>.png', 'x'), 'img.png')
+  for (const bad of ['', '   ', '.', '..', '/', null, undefined]) assertEquals(safeName(bad, 'photo.jpg'), 'photo.jpg')
+  const long = '😀'.repeat(300) + '.jpg'
+  const cut = safeName(long, 'x')
+  assertEquals([...cut].length, 255, 'at most 255 characters')
+  assertEquals([...cut].every((c) => c === '😀'), true, 'cut between whole characters, never inside one')
+})
+
+const studentFields = { action: 'student', schoolId: SCHOOL, name: 'Mohit Kumar', fatherName: 'F', motherName: 'M', dob: '2015-01-01', className: '5', section: 'A', rollNo: '1', admissionNo: 'A1', address: 'Road', mobile: '9999999999' }
+
+Deno.test('student photo: the original name is recorded for the stored photo, exactly; the storage key stays the gateway\'s', async () => {
+  const names: Record<string, unknown>[] = []
+  const h = setup({
+    turnstile: scopeAware,
+    rpc: (name, args) => {
+      if (name === 'submit_student') return { data: [{ reference_no: 'STU-1', submitted_at: 'now', school_name: 'S' }], error: null }
+      if (name === 'gateway_record_student_photo_name') { names.push(args); return { data: true, error: null } }
+      return { data: null, error: { message: 'unexpected' } }
+    },
+  })
+  const requestId = rid()
+  const photo = new File([await makeJpeg(30, 40) as BlobPart], 'Mohit Kumar.jpg', { type: 'image/jpeg' })
+  const r = await h.handle(post({ ...studentFields, requestId, ticket: await ticket(h, 'student'), photo }))
+  assertEquals(r.status, 200)
+  assertEquals(names, [{ p_photo_path: `submissions/${requestId}.jpg`, p_original_name: 'Mohit Kumar.jpg' }])
+  assert(h.uploads.has(`student-photos/submissions/${requestId}.jpg`), 'stored under the request id, never under the file name')
+  assert(![...h.uploads.keys()].some((k) => k.includes('Mohit')), 'the name is never part of a storage key')
+  const order = h.rpcCalls.map((c) => c.name)
+  assert(order.indexOf('submit_student') < order.indexOf('gateway_record_student_photo_name'), 'recorded only after the submission succeeded')
+})
+
+Deno.test('student photo: if the name cannot be recorded (e.g. migration not applied yet) the submission still succeeds; the name is not logged', async () => {
+  const h = setup({
+    turnstile: scopeAware,
+    rpc: (name) => {
+      if (name === 'submit_student') return { data: [{ reference_no: 'STU-9', submitted_at: 'now', school_name: 'S' }], error: null }
+      if (name === 'gateway_record_student_photo_name') return { data: null, error: { message: 'function not found', code: 'PGRST202' } }
+      return { data: null, error: { message: 'unexpected' } }
+    },
+  })
+  const photo = new File([await makeJpeg(30, 40) as BlobPart], 'Secret Child Name.jpg', { type: 'image/jpeg' })
+  const r = await h.handle(post({ ...studentFields, requestId: rid(), ticket: await ticket(h, 'student'), photo }))
+  assertEquals([r.status, (await body(r)).referenceNo], [200, 'STU-9'])
+  assert(h.logs.some((l) => l.includes('photo_name_not_recorded')), 'the failure is logged')
+  assert(!h.logs.some((l) => l.includes('Secret Child Name')), 'without the name itself')
+  assertEquals(h.removed.length, 0, 'the stored photo is kept (the record is valid)')
+})
+
+Deno.test('school images: a batch keeps each original name exactly, including the same name twice (different pictures, different keys)', async () => {
+  const h = setup({ turnstile: scopeAware })
+  const tk = await ticket(h, 'school-image')
+  const fields = { action: 'school-image', ticket: tk, schoolId: SCHOOL, contactPerson: 'Mrs Rao', contactDetails: '9999999999' }
+  const batch: [string, 'jpeg' | 'png', number][] = [
+    ['Priya Singh.jpeg', 'jpeg', 41], ['Rahul Sharma.PNG', 'png', 42], ['प्रिया सिंह.jpg', 'jpeg', 43],
+    ['student_01.jpg', 'jpeg', 44], ['student_01.jpg', 'jpeg', 45], ['IMG 0001 (1).JPG', 'jpeg', 46],
+  ]
+  for (const [name, kind, size] of batch) {
+    const r = await h.handle(post({ ...fields, file: new File([await makeImage(kind, size, size) as BlobPart], name) }))
+    assertEquals([r.status, (await body(r)).status], [200, 'submitted'], name)
+  }
+  const calls = h.rpcCalls.filter((c) => c.name === 'submit_school_image')
+  assertEquals(calls.map((c) => c.args.p_original_name), batch.map(([n]) => n), 'every name exactly as uploaded, in order')
+  const paths = calls.map((c) => String(c.args.p_storage_path))
+  assertEquals(new Set(paths).size, batch.length, 'each image has its own storage key, so the two student_01.jpg never collide')
+  assert(paths.every((p) => /^submissions\/[0-9a-f-]{36}\/[0-9a-f]{64}\.(jpg|png)$/.test(p)), 'keys are chosen by the gateway, never from the name')
+})
+
+Deno.test('admin school image: the original name is registered exactly', async () => {
+  const h = setup()
+  const file = new File([await makeJpeg(40, 40) as BlobPart], 'Annual Day – Stage 2.JPEG')
+  const r = await h.handle(post({ action: 'admin-image', target: 'school', id: SCHOOL, file }, { auth: 'admin-jwt' }))
+  assertEquals(r.status, 200)
+  const call = h.rpcCalls.find((c) => c.name === 'admin_register_school_image')!
+  assertEquals(call.args.p_original_name, 'Annual Day – Stage 2.JPEG')
+  assert(String(call.args.p_storage_path).endsWith('.jpg'), 'the key carries the real type')
 })

@@ -238,7 +238,7 @@ describe('student submission and photo storage', () => {
     const f = fields(calls[0])
     expect(f).toMatchObject({ action: 'student', ticket: 'T', schoolId: UUID2, name: 'Test Student', admissionNo: 'ADM-1', mobile: '9000000001' })
     expect(f.requestId).toMatch(/^[0-9a-f-]{36}$/)
-    expect((f.photo as File).name).toBe('photo.jpg') // the original file name (here "my child") is never sent
+    expect((f.photo as File).name).toBe('my child.JPG') // the ORIGINAL name goes with the photo, for the administrator (display only)
     expect(Object.keys(f).some((k) => /status|path|approval/i.test(k))).toBe(false) // the browser cannot choose the review state or a path
   })
 
@@ -252,7 +252,7 @@ describe('student submission and photo storage', () => {
     const png = new File([pngFile([1]) as BlobPart], 'photo.jpg', { type: 'image/jpeg' })
     await repos.studentRepository.submit({ ...submission, photo: png, ticket: 'T' })
     const sent = fields(calls[0]).photo as File
-    expect([sent.name, sent.type]).toEqual(['photo.png', 'image/png'])
+    expect([sent.name, sent.type]).toEqual(['photo.jpg', 'image/png']) // the name is kept as chosen; the type comes from the bytes
   })
 
   it('a retry after a lost response reuses the request id, so the gateway and database answer with the original record (F-24)', async () => {
@@ -310,6 +310,37 @@ describe('student submission and photo storage', () => {
     expect(signed.target).toBe('student-photos')
     expect((signed.args as { expiresIn: number }).expiresIn).toBeLessThanOrEqual(300)
     expect(JSON.stringify(student)).not.toContain('submissions/x.jpg') // the storage path itself is not exposed
+  })
+
+  it('the detail page gets the original file name of the photo (display only), with the storage key still hidden', async () => {
+    const { repos, calls } = setup((c) => {
+      if (c.kind === 'from' && c.target === 'students') return { data: { ...STUDENT_ROW, photo_path: 'submissions/x.jpg', photo_original_name: 'Mohit Kumar.jpg' } }
+      if (c.kind === 'from' && c.target === 'orders') return { data: [] }
+      if (c.kind === 'signedUrl') return { data: { signedUrl: 'https://example.invalid/signed' } }
+      return undefined
+    })
+    const { student } = await repos.studentRepository.getDetail(UUID)
+    expect(student.photoOriginalName).toBe('Mohit Kumar.jpg')
+    expect(opArgs(calls.find((c) => c.kind === 'from' && c.target === 'students')!, 'select')[0][0]).toContain('photo_original_name')
+    expect(JSON.stringify(student)).not.toContain('submissions/x.jpg')
+  })
+
+  it('before migration 20261023090001 (no photo_original_name column) the detail page still loads, without a name', async () => {
+    const { repos, calls } = setup((c) => {
+      if (c.kind === 'from' && c.target === 'students') {
+        const cols = String(opArgs(c, 'select')[0][0])
+        return cols.includes('photo_original_name')
+          ? { data: null, error: { code: '42703', message: 'column students.photo_original_name does not exist' } }
+          : { data: { ...STUDENT_ROW, photo_path: 'submissions/x.jpg' } }
+      }
+      if (c.kind === 'from' && c.target === 'orders') return { data: [] }
+      if (c.kind === 'signedUrl') return { data: { signedUrl: 'https://example.invalid/signed' } }
+      return undefined
+    })
+    const { student } = await repos.studentRepository.getDetail(UUID)
+    expect(student.photoUrl).toBe('https://example.invalid/signed')
+    expect(student.photoOriginalName).toBeUndefined()
+    expect(calls.filter((c) => c.kind === 'from' && c.target === 'students')).toHaveLength(2)
   })
 })
 

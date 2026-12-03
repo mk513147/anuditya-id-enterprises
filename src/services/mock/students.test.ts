@@ -323,3 +323,24 @@ describe('public submissions flow into the admin view', () => {
     expect(found.houseName).toBeUndefined()
   })
 })
+
+describe('the photo keeps its original file name for the administrator', () => {
+  it('stores the name exactly (spaces, case, extension) and returns it on the detail page; it stays after approval or rejection', async () => {
+    const send = (admissionNo: string, fileName: string) => repo.submit({
+      schoolId: 'sch-sunrise', name: 'Mohit Kumar', fatherName: 'F', motherName: 'M', dob: '2014-01-01', className: 'Class 3', section: 'A',
+      rollNo: '1', admissionNo, address: '1 Test Road, Demo', mobile: '9876543210', photo: new File([pngFile([1]) as BlobPart], fileName, { type: 'image/png' }),
+    })
+    const a = await send('NAME-1', 'Mohit Kumar.PNG')
+    const b = await send('NAME-2', 'प्रिया सिंह.png')
+    const idOf = (ref: string) => byRef(ref).id
+    await repo.review(idOf(a.referenceNo), 'approved')
+    await repo.review(idOf(b.referenceNo), 'rejected')
+    expect((await repo.getDetail(idOf(a.referenceNo))).student.photoOriginalName).toBe('Mohit Kumar.PNG')
+    expect((await repo.getDetail(idOf(b.referenceNo))).student.photoOriginalName).toBe('प्रिया सिंह.png')
+  })
+
+  it('seeded (older) records have no name and still load', async () => {
+    const { student } = await repo.getDetail('stu-1')
+    expect(student.photoOriginalName).toBeUndefined()
+  })
+})

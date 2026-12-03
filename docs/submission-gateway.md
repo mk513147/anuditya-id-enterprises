@@ -301,7 +301,7 @@ Verified locally (no Docker; Deno 2.9.6):
   - key selection and fail-closed configuration;
   - the `fetch` backend's headers, encoding and error handling.
 - The function graph: 13 local modules, 420 KB, no npm packages. `deno bundle` output: 423 KB (240 KB gzipped).
-- **DB emulator:** all 23 migrations, 596 assertions.
+- **DB emulator:** all 24 migrations, 613 assertions.
 - Browser unit tests and production build.
 
 Not verified (requires the staging steps above):
@@ -311,3 +311,23 @@ Not verified (requires the staging steps above):
 - which header carries the client address (B3);
 - the hosted request-body limit for a 10 MB spreadsheet;
 - real Cloudflare siteverify responses (the `action` and `hostname` fields).
+
+## Original file names (migration 24, `20261023090001`)
+
+The administrator sees each uploaded image's original file name (e.g. `Mohit Kumar.jpg`). The gateway keeps the name the
+uploader chose exactly (spaces, Unicode, capitals and extension) and removes only what a stored name may not contain:
+any folder part, control and direction-override characters, and `<` `>`. At most 255 characters (`safeName` in
+`handler.ts`). The name is display metadata only. Storage keys are still chosen by the gateway (`submissions/<uuid>.<ext>`,
+`submissions/<school>/<sha256>.<ext>`, …) and never derived from the name, and the file type always comes from the content.
+
+- **Student photos:** after `submit_student` succeeds, the gateway calls `gateway_record_student_photo_name`. This step is
+  best effort: if it fails (for example, migration 24 is not applied yet), the submission still succeeds, and
+  `photo_name_not_recorded` is logged without the name. The admin student page shows "Original filename" under the photo,
+  or "Filename unavailable" for older records.
+- **School images, feedback and service images** already had a name column. These names are now stored exactly as
+  uploaded, without an extension being forced onto them. School *spreadsheet* names still get their real extension,
+  because the database requires it.
+- **ZIP uploads:** every image in the archive keeps its own entry name, never the ZIP's name. The same name in different
+  folders gives separate images.
+
+Release order: any. The migration is additive, and the frontend falls back if the column is missing (error 42703).

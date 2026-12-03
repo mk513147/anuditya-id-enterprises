@@ -55,15 +55,29 @@ describe('reading an image ZIP (import)', () => {
     expect(checkEntryPath('photos/2026/a.jpg')).toEqual({ name: 'a.jpg' })
   })
 
-  it('duplicate file names (also in different folders, any case) keep the first; the same picture twice is reported', async () => {
+  it('the same file name in different folders keeps BOTH images, each under its own original name; the same picture twice is reported', async () => {
     const r = await readImageZip(zipFile(await buildZip([
-      { name: 'a/Photo.jpg', data: jpegFile('1') },
-      { name: 'b/photo.JPG', data: jpegFile('2') },
+      { name: 'class-a/Mohit Kumar.jpg', data: jpegFile('1') },
+      { name: 'class-b/Mohit Kumar.jpg', data: jpegFile('2') },
+      { name: 'b/photo.JPG', data: jpegFile('3') },
       { name: 'copy.jpg', data: jpegFile('1') },
     ])))
-    expect(names(r)).toEqual(['Photo.jpg'])
-    expect(reasonFor(r, 'b/photo.JPG')).toMatch(/Duplicate file name/)
-    expect(reasonFor(r, 'copy.jpg')).toMatch(/Same picture as Photo\.jpg/)
+    expect(names(r)).toEqual(['Mohit Kumar.jpg', 'Mohit Kumar.jpg', 'photo.JPG'])
+    // each name stays with its own picture (no mix-up), and the two same-named files are distinct in the upload list
+    expect(await Promise.all(r.images.map(async (i) => i.file.name + ':' + i.sha256.slice(0, 8)))).toHaveLength(3)
+    expect(new Set(r.images.map((i) => i.sha256)).size).toBe(3)
+    expect(r.images[0].file.lastModified).not.toBe(r.images[1].file.lastModified)
+    expect(reasonFor(r, 'copy.jpg')).toMatch(/Same picture as Mohit Kumar\.jpg/)
+  })
+
+  it('original names survive extraction exactly: spaces, Unicode and the case of the extension', async () => {
+    const r = await readImageZip(zipFile(await buildZip([
+      { name: 'Rahul Sharma.PNG', data: pngFile('r') },
+      { name: 'प्रिया सिंह.jpeg', data: jpegFile('p') },
+      { name: 'student_01.Jpg', data: jpegFile('s') },
+    ])))
+    expect(names(r)).toEqual(['Rahul Sharma.PNG', 'प्रिया सिंह.jpeg', 'student_01.Jpg'])
+    expect(r.images.map((i) => i.file.name)).toEqual(['Rahul Sharma.PNG', 'प्रिया सिंह.jpeg', 'student_01.Jpg'])
   })
 
   it('refuses corrupt, truncated, empty and non-ZIP files, and the wrong extension', async () => {

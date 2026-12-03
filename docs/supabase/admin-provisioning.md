@@ -92,7 +92,7 @@ Fill in the UID and email (first CTE) and run after step 2. One row per check, e
 
 ## Prerequisites
 
-1. The 23 migrations applied (above) by a separately approved step.
+1. The 24 migrations applied (above) by a separately approved step.
 2. `supabase/verification/verify-public-api.mjs` and the privilege queries in `docs/supabase/testing.md` run against the hosted project with no anonymous access found. **Do not create the administrator before that.** (That script tests the *anonymous* surface only. It says nothing about whether Dashboard user creation works.)
 
 ## Steps (you perform these; nothing here touches the hosted project)

@@ -1,5 +1,5 @@
 export const BUSINESS = {
-  name: 'Anuditya ID Enterprises',
+  name: 'Anuditya ID Solutions',
   tagline: 'Your Identity • Our Priority',
   phone: '8541872072',
   whatsapp: '8541872072',

@@ -7,6 +7,7 @@ import { readConfig } from '../_shared/config.ts'
 import { processImage } from '../_shared/image.ts'
 import { createSupabaseBackend } from './backend.ts'
 import { createHandler } from './handler.ts'
+import { unavailableHandler } from './unavailable.ts'
 
 const loaded = readConfig((name) => Deno.env.get(name))
 
@@ -16,13 +17,6 @@ const handler = loaded.ok
 if (!loaded.ok) console.error(JSON.stringify({ event: 'not_configured', missing: loaded.missing }))
 else console.log(JSON.stringify({ event: 'configured', serverKey: loaded.config.keySource, ipSource: loaded.config.ipSource?.kind ?? 'none', ipDiagnostics: loaded.config.ipDiagnostics }))
 
-Deno.serve((req) =>
-  handler
-    ? handler(req)
-    : Promise.resolve(
-        new Response(JSON.stringify({ error: 'not_configured', message: 'Submissions are temporarily unavailable. Please try again later.' }), {
-          status: 503,
-          headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
-        }),
-      ),
-)
+const unavailable = unavailableHandler(Deno.env.get('ALLOWED_ORIGINS'))
+
+Deno.serve((req) => (handler ? handler(req) : Promise.resolve(unavailable(req))))

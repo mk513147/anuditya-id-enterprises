@@ -15,11 +15,13 @@ export const PHOTO_URL_SECONDS = 300
 /**
  * The photo is checked and cleaned in the browser first (quick feedback, and its metadata never leaves the device). The
  * gateway then validates and fully decodes it again on the server, removes metadata and stores it; the browser never writes to Storage.
+ * The upload keeps the photo's ORIGINAL file name (e.g. "Mohit Kumar.jpg") so the administrator can see it; the stored
+ * object is still named by the server (submissions/<uuid>.<ext>), never by this name.
  */
 async function cleanedPhoto(file: File): Promise<File> {
   const check = await inspectPhoto(file)
   if (!check.ok) throw new RepositoryError('invalid_input', check.message, undefined, { photo: check.message })
-  return new File([check.data], `photo.${check.ext}`, { type: check.mime })
+  return new File([check.data], file.name || `photo.${check.ext}`, { type: check.mime })
 }
 
 /** Validates the filters (before any request is made) and returns the timestamp bounds for the date range. */
@@ -118,14 +120,18 @@ export function createSupabaseStudentRepository(client: Client | null): StudentR
     async getDetail(id) {
       const c = requireClient(client)
       const studentId = requireId(id, 'student')
-      const row = unwrap(
-        await guarded(() => Promise.resolve(c.from('students').select(`${STUDENT_WITH_SCHOOL}, photo_path`).eq('id', studentId).maybeSingle())),
-      ) as (StudentRow & { photo_path: string | null }) | null
+      // photo_original_name exists from migration 20261023090001; before it is applied the page still works without it.
+      const detail = (withName: boolean) =>
+        guarded(() => Promise.resolve(c.from('students').select(`${STUDENT_WITH_SCHOOL}, photo_path${withName ? ', photo_original_name' : ''}`).eq('id', studentId).maybeSingle()))
+      let res = await detail(true)
+      if ((res.error as { code?: string } | null)?.code === '42703') res = await detail(false)
+      const row = unwrap(res) as (StudentRow & { photo_path: string | null; photo_original_name?: string | null }) | null
       if (!row) throw new RepositoryError('not_found', 'Student not found.')
       const orders = unwrap(
         await guarded(() => Promise.resolve(c.from('orders').select(ORDER_COLUMNS).eq('school_id', row.school_id).order('order_date', { ascending: false }).limit(50))),
       ) as OrderRow[]
       const student = toAdminStudent(row)
+      if (row.photo_original_name) student.photoOriginalName = row.photo_original_name
       const photoPath = row.photo_path
       if (photoPath) {
         // A short-lived link, created on demand for the administrator only (the bucket stays private).

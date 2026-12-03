@@ -28,13 +28,13 @@ Background: [submission-gateway.md](submission-gateway.md) (design, limits, meas
 - [ ] API keys: create a **secret** key and a **publishable** key. The gateway prefers them, and the legacy keys may stay
       enabled for the test.
 - [ ] Database password: keep it in your password manager only.
-- [ ] Apply **all 23 migrations in order** from a clean database:
+- [ ] Apply **all 24 migrations in order** from a clean database:
 
   ```
   npx supabase db push --db-url "postgresql://postgres:<password>@db.<staging-ref>.supabase.co:5432/postgres" --dry-run
   ```
 
-  The list must be all 23 files (`20261011150001` … `20261022090001`). Then repeat without `--dry-run`. Enter the URL
+  The list must be all 24 files (`20261011150001` … `20261023090001`). Then repeat without `--dry-run`. Enter the URL
   at the prompt or through an environment variable; never commit it.
 - [ ] Load `supabase/seed.sql` (fictional services and schools only).
 - [ ] Create the single administrator. Follow [supabase/admin-provisioning.md](supabase/admin-provisioning.md) against

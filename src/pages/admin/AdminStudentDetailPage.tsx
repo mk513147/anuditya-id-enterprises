@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, ArrowLeft, Building2, Check, Pencil, Undo2, UserRound, X } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowLeft, Building2, Check, Pencil, Undo2, X } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/admin/ConfirmDialog'
 import { StudentArchiveDialog } from '@/features/students/admin/StudentArchiveDialog'
 import { StudentEditDialog } from '@/features/students/admin/StudentEditDialog'
+import { StudentPhoto } from '@/features/students/admin/StudentPhoto'
 import { useRestoreStudent, useReviewStudent, useStudentDetail } from '@/features/students/hooks'
 import { usePageTitle } from '@/hooks/usePageTitle'
 import { formatDate, formatDateTime } from '@/lib/format'
@@ -101,16 +102,7 @@ export function AdminStudentDetailPage() {
       <AdminCard className="print:shadow-none">
         <div className="flex flex-col gap-5 p-4 sm:flex-row sm:items-start sm:p-6">
           <div className="shrink-0">
-            {s.photoUrl ? (
-              <img src={s.photoUrl} alt={`Photo of ${s.name}`} className="h-40 w-32 rounded-xl border object-cover" />
-            ) : (
-              <div className="grid h-40 w-32 place-items-center rounded-xl border border-dashed bg-surface text-center text-muted-ink" role="img" aria-label="No photo on file">
-                <span>
-                  <UserRound className="mx-auto size-10" aria-hidden />
-                  <span className="mt-1 block px-2 text-xs">No photo on file</span>
-                </span>
-              </div>
-            )}
+            <StudentPhoto studentName={s.name} photoUrl={s.photoUrl} originalName={s.photoOriginalName} />
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">

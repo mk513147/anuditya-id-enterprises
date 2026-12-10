@@ -17,6 +17,9 @@ import { useSubmissionTicket } from '@/features/verification/useSubmissionTicket
 import { describeError, isRepositoryError } from '@/services/errors'
 import { CONTACT_PERSON_MAX } from '@/validations/fileSubmission'
 import { IMAGE_NOTE_MAX, schoolImageSubmissionSchema, type SchoolImageSubmissionValues } from '@/validations/schoolImage'
+import { LeaveGuard } from '../LeaveGuard'
+import { recordUpdate, startBatchRun, type BatchRun } from '../batchProgress'
+import { BatchProgress } from './BatchProgress'
 import { SchoolSelect } from './SchoolSelect'
 import { ZipImagesButton } from './ZipImagesButton'
 
@@ -70,7 +73,9 @@ export function SchoolImageSubmissionForm() {
   const inFlight = useRef(false) // synchronous guard: React state is stale between two rapid clicks
   const abort = useRef<AbortController | null>(null)
   const alertRef = useRef<HTMLDivElement>(null)
+  const progressRef = useRef<HTMLDivElement>(null)
   const [running, setRunning] = useState(false)
+  const [run, setRun] = useState<BatchRun | null>(null)
   const [imagesError, setImagesError] = useState<string | null>(null)
   const [batchAlert, setBatchAlert] = useState<string | null>(null)
   const [outcomes, setOutcomes] = useState<Outcome[] | null>(null)
@@ -87,6 +92,9 @@ export function SchoolImageSubmissionForm() {
   useEffect(() => {
     if (batchAlert) alertRef.current?.focus()
   }, [batchAlert])
+  useEffect(() => {
+    if (run) progressRef.current?.focus()
+  }, [run])
 
   const sendable = q.count('ready') + q.count('failed')
   const checkImages = () => {
@@ -127,6 +135,8 @@ export function SchoolImageSubmissionForm() {
         setBatchAlert(describeError(e, 'Please complete the security check and try again.'))
         return
       }
+      const thisRun = startBatchRun(q.queue)
+      setRun(thisRun)
       const input = { schoolId: v.schoolId, contactPerson: v.contactPerson, contactDetails: v.contactDetails, note: v.note?.trim() || undefined, ticket }
       await runBatch(
         q.queue,
@@ -150,6 +160,7 @@ export function SchoolImageSubmissionForm() {
           signal: ctrl.signal,
           onUpdate: (key, patch) => {
             status.set(key, { status: patch.status ?? status.get(key)!.status, message: patch.message })
+            recordUpdate(thisRun, key, patch.status)
             q.update(key, patch)
           },
         },
@@ -173,6 +184,7 @@ export function SchoolImageSubmissionForm() {
       finish(rows)
     } finally {
       setRunning(false)
+      setRun(null)
       abort.current = null
       inFlight.current = false
     }
@@ -252,6 +264,9 @@ export function SchoolImageSubmissionForm() {
       </p>
 
       <div className="mt-4">{verification.widget}</div>
+
+      <LeaveGuard active={running} />
+      {running && run && <BatchProgress ref={progressRef} queue={q.queue} run={run} id="si-progress" />}
 
       {batchAlert && !running && (
         <div role="alert" className="mt-4 rounded-2xl border border-destructive/30 bg-red-50 p-4 sm:p-5">

@@ -20,6 +20,7 @@ import { useSubmitSchoolFile } from '../hooks'
 import { FileDropzone } from './FileDropzone'
 import { SchoolSelect } from './SchoolSelect'
 import { SelectedFileCard } from './SelectedFileCard'
+import { LeaveGuard } from '../LeaveGuard'
 import { UploadProgress } from './UploadProgress'
 
 const FIELD_KEYS = ['schoolId', 'contactPerson', 'contactDetails', 'category', 'description', 'instructions'] as const
@@ -226,6 +227,7 @@ export function SchoolFileSubmissionForm({ onSubmitted }: { onSubmitted: (result
         <p role="alert" className="mt-4 rounded-xl border border-destructive/30 bg-red-50 p-3 text-sm text-destructive" data-testid="file-form-error">{formError}</p>
       )}
 
+      <LeaveGuard active={sub.isPending} />
       {sub.isPending && <UploadProgress ref={progressRef} percent={sub.progress} />}
 
       {sub.isError && !sub.isPending && (

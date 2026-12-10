@@ -13,6 +13,9 @@ import type { ID, SchoolImage, SchoolImageStatus } from '@/types'
 import { useReviewImage, useSchoolImages, useSetPrimaryImage } from '../hooks'
 import { runBatch } from '../imageBatch'
 import { useImageQueue } from '../useImageQueue'
+import { recordUpdate, startBatchRun, type BatchRun } from '@/features/uploads/batchProgress'
+import { BatchProgress } from '@/features/uploads/components/BatchProgress'
+import { LeaveGuard } from '@/features/uploads/LeaveGuard'
 import { ImageDropzone, ImageQueueList } from './ImageQueue'
 
 /** The administrator's bulk uploader (approved immediately). Same queue, checks and storage as the public form. */
@@ -20,6 +23,7 @@ function BulkImageUploader({ schoolId }: { schoolId: ID }) {
   const qc = useQueryClient()
   const abort = useRef<AbortController | null>(null)
   const [running, setRunning] = useState(false)
+  const [run, setRun] = useState<BatchRun | null>(null)
   const q = useImageQueue({ locked: running })
 
   const start = async () => {
@@ -27,14 +31,23 @@ function BulkImageUploader({ schoolId }: { schoolId: ID }) {
     const ctrl = new AbortController()
     abort.current = ctrl
     setRunning(true)
+    const thisRun = startBatchRun(q.queue)
+    setRun(thisRun)
     try {
-      const t = await runBatch(q.queue, (file) => schoolRepository.uploadImage(schoolId, file), { onUpdate: q.update, signal: ctrl.signal })
+      const t = await runBatch(q.queue, (file) => schoolRepository.uploadImage(schoolId, file), {
+        onUpdate: (key, patch) => {
+          recordUpdate(thisRun, key, patch.status)
+          q.update(key, patch)
+        },
+        signal: ctrl.signal,
+      })
       await qc.invalidateQueries({ queryKey: ['schools', 'images', schoolId] })
       const parts = [`${t.done} uploaded`, t.failed && `${t.failed} failed`, t.duplicate && `${t.duplicate} already present`, t.invalid && `${t.invalid} not accepted`].filter(Boolean).join(', ')
       if (t.failed || t.invalid) toast.warning('Some images were not uploaded', { description: `${parts}. Fix or retry the ones marked in the list.` })
       else if (t.done) toast.success(t.done === 1 ? 'Image uploaded' : `${t.done} images uploaded`, { description: parts })
     } finally {
       setRunning(false)
+      setRun(null)
       abort.current = null
     }
   }
@@ -49,6 +62,8 @@ function BulkImageUploader({ schoolId }: { schoolId: ID }) {
             {q.count('done')} uploaded · {q.count('ready')} waiting · {q.count('failed')} failed
             {q.count('invalid') + q.count('duplicate') ? ` · ${q.count('invalid') + q.count('duplicate')} not uploaded` : ''}
           </p>
+          <LeaveGuard active={running} />
+          {running && run && <BatchProgress queue={q.queue} run={run} id="admin-images-progress" />}
           <ImageQueueList queue={q.queue} onRemove={q.remove} locked={running} />
           <div className="flex flex-wrap gap-2">
             {running ? (

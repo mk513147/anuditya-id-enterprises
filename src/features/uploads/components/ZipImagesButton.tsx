@@ -15,6 +15,7 @@ import { SCHOOL_IMAGE_MAX_BATCH } from '@/validations/schoolImage'
 export function ZipImagesButton({ onImages, disabled }: { onImages: (files: File[]) => void; disabled?: boolean }) {
   const input = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState<string | null>(null)
+  const [checked, setChecked] = useState<{ done: number; total: number } | null>(null)
   const [result, setResult] = useState<{ added: number; archive: string; skipped: ZipSkipped[] } | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -22,11 +23,15 @@ export function ZipImagesButton({ onImages, disabled }: { onImages: (files: File
     setError(null)
     setResult(null)
     setBusy('Opening the ZIP file…')
+    setChecked(null)
     try {
       const { readImageZip, ZIP_LIMITS } = await import('@/lib/zipImport')
       const { images, skipped } = await readImageZip(file, {
         limits: { ...ZIP_LIMITS, maxImages: SCHOOL_IMAGE_MAX_BATCH },
-        onProgress: (p) => setBusy(`Checking images… ${p.done} of ${p.total}`),
+        onProgress: (p) => {
+          setBusy(`Checking images… ${p.done} of ${p.total}`)
+          setChecked(p)
+        },
       })
       if (images.length) onImages(images.map((i) => i.file))
       setResult({ added: images.length, archive: file.name, skipped })
@@ -35,6 +40,7 @@ export function ZipImagesButton({ onImages, disabled }: { onImages: (files: File
       setError(e instanceof Error && e.name === 'ZipImportError' ? e.message : 'This ZIP file could not be read. Please check it and try again.')
     } finally {
       setBusy(null)
+      setChecked(null)
     }
   }
 
@@ -57,6 +63,19 @@ export function ZipImagesButton({ onImages, disabled }: { onImages: (files: File
         {busy ? <Loader2 className="animate-spin" aria-hidden /> : <FileArchive aria-hidden />}
         {busy ?? 'Add images from a ZIP file'}
       </Button>
+      {busy && checked && checked.total > 0 && (
+        <div
+          role="progressbar"
+          aria-label="Checking the images in the ZIP file"
+          aria-valuemin={0}
+          aria-valuemax={checked.total}
+          aria-valuenow={checked.done}
+          aria-valuetext={`${checked.done} of ${checked.total} images checked`}
+          className="mt-2 h-2 max-w-sm overflow-hidden rounded-full bg-royal-100"
+        >
+          <div className="h-full rounded-full bg-royal-600 transition-[width] duration-200 ease-out" style={{ width: `${(checked.done / checked.total) * 100}%` }} />
+        </div>
+      )}
       <p id="si-zip-hint" className="mt-1 text-xs text-muted-ink">
         A .zip of up to {SCHOOL_IMAGE_MAX_BATCH} JPEG, PNG or WebP images (50 MB at most). Other files inside are skipped and listed. Each image is checked like a single upload.
       </p>

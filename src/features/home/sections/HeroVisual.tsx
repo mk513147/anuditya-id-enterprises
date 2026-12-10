@@ -1,83 +1,45 @@
 import { motion, useReducedMotion } from 'motion/react'
-import { HERO_PRODUCTS, type HeroProduct } from '@/data/heroShowcase'
+import showcaseAvif from '@/assets/hero-section-images/hero-showcase.avif'
+import showcaseWebp from '@/assets/hero-section-images/hero-showcase.webp'
 import { SITE_ASSETS } from '@/data/siteAssets'
 import { cn } from '@/lib/utils'
-import './HeroShowcase.css'
 
 /**
- * Hero product showcase: the real product photos (src/data/heroShowcase.ts) arranged in one premium display case
- * (gold-framed navy case, warm lamp, marble base and pedestal), drawn with CSS in HeroShowcase.css.
+ * Hero product showcase: the gold-framed glass display case with the ID cards, lanyards, prospectus, magazine and diary.
  *
- * Each product stays an individual image. Cropped products show exactly their crop at its own aspect ratio; the ID card
- * photos blend into the dark case (their black background disappears). The composition scales with its own width and
- * switches to a compact arrangement on phones (container query). If `SITE_ASSETS.heroImage` is set, that single photo is
- * shown instead (see data/siteAssets.ts).
+ * The case is one transparent image layer (hero-showcase.avif, WebP fallback) made to sit on the hero's background image
+ * (hero-background.webp): where the case's glow and reflections are see-through, the background shows through, so the two
+ * layers together form the complete design. Its placement and size are in HeroSection.css (.hero__visual).
+ *
+ * If `SITE_ASSETS.heroImage` is set, that single photo is shown in the same place instead (see data/siteAssets.ts).
  */
-
-function Product({ p, first }: { p: HeroProduct; first: boolean }) {
-  const img = (style?: React.CSSProperties) => (
-    <img
-      src={p.src}
-      alt={p.alt}
-      width={p.width}
-      height={p.height}
-      style={style}
-      decoding="async"
-      loading="eager"
-      // The ID cards are the largest elements of the hero: fetch them first.
-      fetchPriority={first ? 'high' : 'auto'}
-    />
-  )
-  if (!p.crop) {
-    return (
-      <div className="hs-item" data-key={p.key} data-blend={p.blend ? 'true' : undefined}>
-        {img()}
-      </div>
-    )
-  }
-  const { x, y, w, h } = p.crop
-  return (
-    <div className="hs-item" data-key={p.key}>
-      <div className="hs-crop" style={{ aspectRatio: `${w} / ${h}` }}>
-        {img({ width: `${(p.width / w) * 100}%`, left: `${(-x / w) * 100}%`, top: `${(-y / h) * 100}%` })}
-      </div>
-    </div>
-  )
-}
-
 export function HeroVisual({ className }: { className?: string }) {
   const reduce = useReducedMotion()
-
-  if (SITE_ASSETS.heroImage) {
-    return (
-      <motion.img
-        src={SITE_ASSETS.heroImage}
-        alt={SITE_ASSETS.heroImageAlt}
-        className={cn('mx-auto w-full max-w-xl object-contain', className)}
-        initial={reduce ? false : { opacity: 0, scale: 0.96 }}
-        animate={{ opacity: 1, scale: 1 }}
-        transition={{ duration: 0.7, delay: 0.15 }}
-      />
-    )
-  }
+  const photo = SITE_ASSETS.heroImage
 
   return (
-    <motion.section
-      aria-label="Our products"
-      className={cn('hs mx-auto w-full max-w-[44rem] lg:max-w-none', className)}
+    <motion.div
+      className={cn('hero__visual', photo && 'hero__visual--photo', className)}
       initial={reduce ? false : { opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.7, delay: 0.15, ease: 'easeOut' }}
     >
-      <div className="hs-stage">
-        <div aria-hidden className="hs-frame" />
-        <div aria-hidden className="hs-lamp" />
-        <div aria-hidden className="hs-base" />
-        <div aria-hidden className="hs-pedestal" />
-        {HERO_PRODUCTS.map((p) => (
-          <Product key={p.key} p={p} first={p.key === 'student-id'} />
-        ))}
-      </div>
-    </motion.section>
+      {photo ? (
+        <img src={photo} alt={SITE_ASSETS.heroImageAlt} decoding="async" />
+      ) : (
+        <picture>
+          <source type="image/avif" srcSet={showcaseAvif} />
+          <img
+            src={showcaseWebp}
+            alt={SITE_ASSETS.heroImageAlt}
+            width={1346}
+            height={769}
+            decoding="async"
+            // The showcase is the largest element of the home page: fetch it first.
+            fetchPriority="high"
+          />
+        </picture>
+      )}
+    </motion.div>
   )
 }

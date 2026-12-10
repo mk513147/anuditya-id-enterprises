@@ -1,0 +1,346 @@
+/*
+ * Home page hero (HeroSection.tsx, HeroVisual.tsx).
+ *
+ * Wide screens (1280 px and up) show the hero as one fixed composition taken from the design, a frame 1870 x 789 design
+ * pixels: every size and position there is written as calc(N * var(--r)), N design pixels, where --r is one design pixel
+ * scaled to the hero's width. The composition therefore scales with the window as one piece (it stops growing at
+ * 1870 px). Its background (hero-background.webp) and the product showcase (HeroVisual) are images from the design.
+ *
+ * Narrower screens stack the text above the showcase, with ordinary sizes. The pieces (chips, tags, buttons, points) are
+ * sized in em, so both layouts share them and only set their font sizes.
+ */
+
+.hero {
+  container-type: inline-size;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  color: #fff;
+  background: #0a1e3d url('../../../assets/hero-section-images/hero-background.webp') center top / cover no-repeat;
+  font-family: 'Inter Variable', 'Inter', ui-sans-serif, system-ui, sans-serif;
+}
+
+.hero__stage {
+  position: relative;
+  margin-inline: auto;
+  max-width: 50rem;
+  padding: 2.5rem 1rem 1rem;
+}
+
+.hero__copy {
+  position: relative;
+  z-index: 2;
+  min-width: 0;
+}
+
+/* ------------------------------------------------------------------ chips: Premium Quality, Fast Service, Trusted by */
+.hero__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+}
+.hero__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.464em;
+  height: 2.53em;
+  padding: 0 0.886em;
+  border: 1px solid rgb(255 255 255 / 0.2);
+  border-radius: 9999px;
+  background: rgb(255 255 255 / 0.1);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.hero__chip-icon {
+  flex: none;
+  color: #f6c626;
+}
+/* the design sets the labels a little below the chips' centre line */
+.hero__chip-text {
+  position: relative;
+  top: 0.09em;
+}
+.hero__chip-icon--medal { width: 0.843em; height: 1.205em; }
+.hero__chip-icon--bolt { width: 0.771em; height: 1.205em; }
+.hero__chip-icon--cap { width: 1.205em; height: 0.867em; }
+
+/* ------------------------------------------------------------------ brand, title, tagline */
+.hero__brand {
+  margin-top: 1.25rem;
+  color: #fbc60d;
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.hero__title {
+  margin-top: 0.35rem;
+  color: #fff;
+  font-family: 'Noto Serif Variable', 'Noto Serif', Georgia, 'Times New Roman', serif;
+  font-size: clamp(2rem, 1.05rem + 4.6vw, 3.4rem);
+  font-weight: 775;
+  line-height: 1.08;
+  letter-spacing: 0;
+  text-wrap: balance;
+}
+.hero__tagline {
+  display: flex;
+  align-items: center;
+  margin-top: 0.9rem;
+  color: #fcc810;
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.hero__rule {
+  flex: 0 1 9.2em;
+  min-width: 2em;
+  height: 0.08em;
+  min-height: 1px;
+  margin-left: 1em;
+  background: linear-gradient(90deg, rgb(222 178 30) 0%, rgb(222 178 30) 25%, rgb(222 178 30 / 0) 100%);
+}
+
+/* ------------------------------------------------------------------ service tags */
+.hero__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1.25rem;
+  font-size: 0.8125rem;
+}
+.hero__tag {
+  display: inline-flex;
+  align-items: center;
+  height: 2.35em;
+  padding: 0 0.873em;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  border-radius: 9999px;
+  background: rgb(255 255 255 / 0.04);
+  font-weight: 450;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------------ buttons */
+.hero__actions {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 1.75rem;
+  font-size: 0.9375rem;
+}
+.hero__btn {
+  gap: 0.5em;
+  height: 3.26em;
+  padding: 0 1.4em;
+  border-radius: 0.815em;
+  font-family: inherit;
+  font-size: 1em;
+  font-weight: 600;
+  line-height: 1;
+}
+/* the gold button's glow replaces the button's own focus ring (also a box-shadow): mark keyboard focus with an outline */
+.hero__btn:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.hero__btn--gold {
+  background: #febc01;
+  color: #000115;
+  box-shadow: 0 0.2em 1.1em -0.1em rgb(254 188 1 / 0.32);
+}
+.hero__btn--gold:hover { background: #ffc933; }
+.hero__btn--outline {
+  border: 1.5px solid rgb(216 220 242 / 0.88);
+  background: transparent;
+  color: #fff;
+}
+.hero__btn--outline:hover { background: rgb(255 255 255 / 0.1); }
+.hero__btn--whatsapp {
+  background: #0f9548;
+  color: #fff;
+}
+.hero__btn--whatsapp:hover { background: #0d8240; }
+.hero__btn-icon {
+  flex: none;
+  width: 1.25em;
+  height: 1.25em;
+}
+
+@media (min-width: 480px) {
+  .hero__actions { grid-template-columns: 1fr 1fr; }
+  .hero__btn--gold { grid-column: span 2; }
+}
+@media (min-width: 768px) {
+  .hero__actions { display: flex; flex-wrap: wrap; }
+}
+
+/* ------------------------------------------------------------------ points */
+.hero__points {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6em 1.9em;
+  margin-top: 1.5rem;
+  font-size: 0.8125rem;
+}
+.hero__point {
+  display: flex;
+  align-items: center;
+  gap: 0.65em;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.hero__point-icon {
+  flex: none;
+  width: 1.23em;
+  height: 1.23em;
+  color: #fcd410;
+}
+/* the design sets the labels a little below the icons' centre line */
+.hero__point-text {
+  position: relative;
+  top: 0.06em;
+}
+
+/* ------------------------------------------------------------------ showcase (HeroVisual) */
+/* Phones and tablets: the showcase below the text, centred on the section (edge to edge on phones). The box shows the
+   part of the design around the display case, design x 640-1870 and the full height: the showcase image's see-through
+   glow and floor light need the background they were made on, so the box carries that part of the hero background
+   behind the image, and its margin (background only) fades into the section. */
+.hero__visual {
+  position: relative;
+  width: min(100cqw, 50rem);
+  margin: 1.25rem 0 0 calc(50% - min(50cqw, 25rem));
+  aspect-ratio: 1230 / 789;
+  overflow: hidden;
+  pointer-events: none;
+  background: url('../../../assets/hero-section-images/hero-background.webp') 100% 100% / 152.0325% auto no-repeat;
+  mask-image:
+    linear-gradient(to right, transparent, #000 10%, #000 93%, transparent),
+    linear-gradient(to bottom, transparent, #000 6%, #000 85%, transparent);
+  mask-composite: intersect;
+}
+.hero__visual img {
+  position: absolute;
+  top: 2.5349%;
+  left: -11.3821%;
+  width: 109.4309%;
+  max-width: none;
+  height: 97.4651%;
+}
+.hero__visual--photo {
+  background: none;
+  mask-image: none;
+}
+.hero__visual--photo img {
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+@media (min-width: 640px) {
+  .hero__stage { padding: 3.5rem 1.5rem 1.5rem; }
+  .hero__chips { font-size: 0.875rem; }
+  .hero__brand { font-size: 1.3rem; }
+  .hero__tagline { font-size: 1.15rem; }
+  .hero__tags { font-size: 0.875rem; }
+  .hero__actions { font-size: 1rem; }
+  .hero__points { font-size: 0.875rem; }
+}
+
+/* ------------------------------------------------------------------ wide screens: the design composition */
+@media (min-width: 1280px) {
+  .hero__stage {
+    --r: calc(min(100cqw, 1870px) / 1870);
+    width: calc(1870 * var(--r));
+    max-width: none;
+    height: calc(789 * var(--r));
+    padding: 0;
+  }
+  .hero__copy {
+    position: absolute;
+    left: calc(130 * var(--r));
+    top: calc(88 * var(--r));
+    width: calc(680 * var(--r));
+  }
+
+  .hero__chips { gap: calc(11 * var(--r)); font-size: calc(16.6 * var(--r)); }
+  .hero__chip { height: calc(42 * var(--r)); border-width: max(1px, calc(1.2 * var(--r))); }
+
+  .hero__brand {
+    margin-top: calc(35.5 * var(--r));
+    font-size: calc(26.68 * var(--r));
+    line-height: 1;
+  }
+  .hero__title {
+    margin-top: calc(8.7 * var(--r));
+    font-size: calc(64.8 * var(--r));
+    line-height: calc(68 * var(--r));
+    white-space: nowrap;
+  }
+  .hero__title-line { display: block; }
+  .hero__tagline {
+    margin-top: calc(28.2 * var(--r));
+    font-size: calc(24.85 * var(--r));
+    line-height: 1;
+  }
+  .hero__rule {
+    flex: none;
+    width: calc(229 * var(--r));
+    height: calc(2 * var(--r));
+    margin-left: calc(25 * var(--r));
+  }
+
+  .hero__tags {
+    gap: calc(11 * var(--r));
+    margin-top: calc(32.6 * var(--r));
+    font-size: calc(16.6 * var(--r));
+  }
+  .hero__tag { height: calc(39 * var(--r)); border-width: max(1px, calc(1.2 * var(--r))); }
+
+  .hero__actions {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: calc(13 * var(--r));
+    margin-top: calc(31.5 * var(--r));
+    font-size: calc(18.4 * var(--r));
+  }
+  .hero__btn--gold { padding: 0 1.74em; box-shadow: 0 calc(3 * var(--r)) calc(20 * var(--r)) calc(-1 * var(--r)) rgb(254 188 1 / 0.3); }
+  .hero__btn--outline { padding: 0 1.3em; border-width: max(1px, calc(1.7 * var(--r))); }
+  .hero__btn--whatsapp { padding: 0 1.41em; }
+
+  .hero__points {
+    flex-wrap: nowrap;
+    gap: calc(27.5 * var(--r));
+    margin-top: calc(28.6 * var(--r));
+    font-size: calc(15.9 * var(--r));
+  }
+
+  .hero__visual {
+    position: absolute;
+    left: calc(500 * var(--r));
+    top: calc(20 * var(--r));
+    z-index: 1;
+    width: calc(1346 * var(--r));
+    max-width: none;
+    height: calc(769 * var(--r));
+    margin: 0;
+    aspect-ratio: auto;
+    overflow: visible;
+    background: none;
+    mask-image: none;
+  }
+  .hero__visual img {
+    position: static;
+    width: 100%;
+    height: 100%;
+  }
+  .hero__visual--photo img {
+    margin-left: auto;
+    width: 80%;
+  }
+}

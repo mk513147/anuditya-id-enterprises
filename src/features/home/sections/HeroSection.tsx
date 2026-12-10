@@ -11,9 +11,6 @@ import { BoltIcon, CheckCircleIcon, GradCapIcon, MedalIcon, WhatsAppIcon } from 
 import { HeroVisual } from './HeroVisual'
 import './HeroSection.css'
 
-/** The company name as the hero shows it (the header logo carries the trading name, BUSINESS.name). */
-const HERO_BRAND = 'Anuditya ID Enterprises'
-
 /** Home page hero. Layout and styling: HeroSection.css. */
 export function HeroSection() {
   const { openQuote } = useQuote()
@@ -43,7 +40,7 @@ export function HeroSection() {
           </motion.ul>
 
           <motion.p {...item(0.05)} className="hero__brand">
-            {HERO_BRAND}
+            {BUSINESS.name}
           </motion.p>
           <motion.h1 {...item(0.1)} id="hero-title" className="hero__title">
             <span className="hero__title-line">Premium ID Card &amp;</span> <span className="hero__title-line">Printing Solutions</span>

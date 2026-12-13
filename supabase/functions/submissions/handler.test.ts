@@ -423,17 +423,12 @@ Deno.test('admin school image: the original name is registered exactly', async (
 })
 
 // ------------------------------------------------------------------------------------------------ student photos (ZIP)
-const STUDENT = '44444444-4444-4444-8444-444444444444'
+const UUID_FILE = /^batches\/[0-9a-f-]{36}\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(jpg|png)$/
 function photoRpc(name: string, args: Record<string, unknown>): { data: unknown; error: RpcError | null } {
-  if (name === 'gateway_match_student') {
-    const a = String(args.p_admission_no)
-    if (a === 'ADM/1') return { data: [{ status: 'matched', student_id: STUDENT }], error: null }
-    if (a === 'TWICE') return { data: [{ status: 'ambiguous', student_id: null }], error: null }
-    return { data: [{ status: 'not_matched', student_id: null }], error: null }
-  }
   if (name === 'gateway_submit_student_photo') return { data: [{ status: 'submitted', registered_path: args.p_storage_path }], error: null }
   return { data: null, error: { message: 'unexpected' } }
 }
+const photoFields = (tk: string, batchId: string) => ({ action: 'student-photo', ticket: tk, schoolId: SCHOOL, batchId, contactPerson: 'Mrs Rao', contactDetails: '9999999999' })
 
 Deno.test('student photos: one ticket covers a whole ZIP and lives for an hour', async () => {
   const h = setup({ turnstile: scopeAware, rpc: photoRpc })
@@ -444,94 +439,80 @@ Deno.test('student photos: one ticket covers a whole ZIP and lives for an hour',
   assert(minutes > 55 && minutes <= 60, 'about one hour')
 })
 
-Deno.test('student photos: a matched photo is validated, stored under the batch and registered; nothing else is trusted', async () => {
+Deno.test('student photos: validated, stored under a random name in the batch folder, registered under the school\'s file name', async () => {
   const h = setup({ turnstile: scopeAware, rpc: photoRpc })
   const tk = await ticket(h, 'student-photos')
   const batchId = rid()
-  const fields = { action: 'student-photo', ticket: tk, schoolId: SCHOOL, batchId, contactPerson: 'Mrs Rao', contactDetails: '9999999999', admissionNo: 'ADM/1' }
-  const r = await h.handle(post({ ...fields, file: new File([await makeJpeg(60, 80, { exif: 1 }) as BlobPart], 'ADM_1.JPEG') }))
+  const r = await h.handle(post({ ...photoFields(tk, batchId), file: new File([await makeJpeg(60, 80, { exif: 1 }) as BlobPart], '0412.JPEG') }))
   assertEquals([r.status, (await body(r)).status], [200, 'submitted'])
   const call = h.rpcCalls.find((c) => c.name === 'gateway_submit_student_photo')!
-  assertEquals(call.args.p_storage_path, `batches/${batchId}/${STUDENT}.jpg`)
-  assertEquals(call.args.p_student_id, STUDENT)
-  assertEquals(call.args.p_original_name, 'ADM_1.jpg')
-  const stored = h.uploads.get(`student-photos/batches/${batchId}/${STUDENT}.jpg`)!
-  assert(!bytesInclude(stored.data, 'Exif'), 'metadata removed on the server')
+  const path = String(call.args.p_storage_path)
+  assert(path.startsWith(`batches/${batchId}/`) && UUID_FILE.test(path) && path.endsWith('.jpg'), path)
+  assertEquals([call.args.p_photo_name, call.args.p_original_name], ['0412', '0412.JPEG'])
+  assertEquals('p_student_id' in call.args, false, 'no student is involved')
+  assert(!bytesInclude(h.uploads.get(`student-photos/${path}`)!.data, 'Exif'), 'metadata removed on the server')
 })
 
-Deno.test('student photos: an unknown or ambiguous admission number stores nothing and costs no image processing', async () => {
+Deno.test('student photos: other names are accepted as the sender chose them; characters Windows refuses become "_"', async () => {
   const h = setup({ turnstile: scopeAware, rpc: photoRpc })
   const tk = await ticket(h, 'student-photos')
-  const fields = { action: 'student-photo', ticket: tk, schoolId: SCHOOL, batchId: rid(), contactPerson: 'Mrs Rao', contactDetails: '9999999999' }
-  const junk = new File([new Uint8Array([1, 2, 3])], 'x.jpg') // never decoded: refused before processing would fail it
-  for (const [admissionNo, status] of [['NOPE-9', 'not_matched'], ['TWICE', 'ambiguous']]) {
-    const r = await h.handle(post({ ...fields, admissionNo, file: junk }))
-    assertEquals([r.status, (await body(r)).status], [200, status], admissionNo)
+  for (const [name, expected] of [['wall (9).jpg', 'wall (9)'], ['class 5/Rahul: front?.png', 'Rahul_ front_'], ['image00015_3.jpeg', 'image00015_3']]) {
+    const file = new File([await makeImage(name.endsWith('.png') ? 'png' : 'jpeg', 20, 20) as BlobPart], name)
+    const r = await h.handle(post({ ...photoFields(tk, rid()), file }))
+    assertEquals(r.status, 200, name)
+    assertEquals(h.rpcCalls.at(-1)!.args.p_photo_name, expected, name)
   }
-  assertEquals(h.uploads.size, 0)
-  assertEquals(h.rpcCalls.filter((c) => c.name === 'gateway_submit_student_photo').length, 0)
 })
 
-Deno.test('student photos: bad admission numbers, batch ids and inactive schools are refused', async () => {
+Deno.test('student photos: no usable name, bad batch ids and inactive schools are refused; nothing is stored', async () => {
   const h = setup({ turnstile: scopeAware, rpc: photoRpc })
   const tk = await ticket(h, 'student-photos')
-  const file = new File([await makeJpeg(20, 20) as BlobPart], 'a.jpg')
-  const base = { action: 'student-photo', ticket: tk, schoolId: SCHOOL, batchId: rid(), contactPerson: 'Mrs Rao', contactDetails: '9999999999', file }
-  for (const admissionNo of ['', 'has space', 'x'.repeat(21), '../etc']) {
-    const r = await h.handle(post({ ...base, admissionNo }))
-    assertEquals([r.status, (await body(r)).error], [400, 'invalid_input'], admissionNo)
-  }
-  assertEquals((await h.handle(post({ ...base, admissionNo: 'ADM/1', batchId: 'not-a-uuid' }))).status, 400)
-  assertEquals((await h.handle(post({ ...base, admissionNo: 'ADM/1', schoolId: INACTIVE }))).status, 422)
+  const jpeg = await makeJpeg(20, 20) as BlobPart
+  const r = await h.handle(post({ ...photoFields(tk, rid()), file: new File([jpeg], '.jpg') }))
+  assertEquals([r.status, (await body(r)).error], [400, 'invalid_input'])
+  assertEquals((await h.handle(post({ ...photoFields(tk, 'not-a-uuid'), file: new File([jpeg], '1234.jpg') }))).status, 400)
+  assertEquals((await h.handle(post({ ...photoFields(tk, rid()), schoolId: INACTIVE, file: new File([jpeg], '1234.jpg') }))).status, 422)
   assertEquals(h.uploads.size, 0)
 })
 
-Deno.test('student photos: a refused registration removes the object this request stored; a closed batch says so', async () => {
-  const closed = setup({ turnstile: scopeAware, rpc: (n, a) => n === 'gateway_submit_student_photo' ? { data: null, error: { message: 'batch_closed', code: 'P0001' } } : photoRpc(n, a) })
-  const tk = await ticket(closed, 'student-photos')
-  const batchId = rid()
-  const r = await closed.handle(post({ action: 'student-photo', ticket: tk, schoolId: SCHOOL, batchId, contactPerson: 'Mrs Rao', contactDetails: '9999999999', admissionNo: 'ADM/1', file: new File([await makeJpeg(20, 20) as BlobPart], 'a.jpg') }))
-  const b = await body(r)
-  assertEquals([r.status, b.error], [409, 'invalid_input'])
-  assert(String(b.message).includes('already been reviewed'))
-  assertEquals(closed.removed, [`student-photos/batches/${batchId}/${STUDENT}.jpg`])
+Deno.test('student photos: a refused registration removes the object this request stored', async () => {
+  const h = setup({ turnstile: scopeAware, rpc: (n, a) => n === 'gateway_submit_student_photo' ? { data: null, error: { message: 'invalid_input', code: '22023' } } : photoRpc(n, a) })
+  const tk = await ticket(h, 'student-photos')
+  const r = await h.handle(post({ ...photoFields(tk, rid()), file: new File([await makeJpeg(20, 20) as BlobPart], '1234.jpg') }))
+  assertEquals(r.status, 400)
+  assertEquals(h.uploads.size, 1)
+  assertEquals(h.removed, [...h.uploads.keys()])
 })
 
-Deno.test('student photos: when the batch already holds this student under another type, the new object is removed', async () => {
-  const h = setup({ turnstile: scopeAware, rpc: (n, a) => n === 'gateway_submit_student_photo' ? { data: [{ status: 'already_in_batch', registered_path: String(a.p_storage_path).replace(/\.png$/, '.jpg') }], error: null } : photoRpc(n, a) })
+Deno.test('student photos: when the batch already holds that name (a retry), the new object is removed', async () => {
+  const h = setup({ turnstile: scopeAware, rpc: (n, a) => n === 'gateway_submit_student_photo' ? { data: [{ status: 'already_in_batch', registered_path: 'batches/x/earlier.jpg' }], error: null } : photoRpc(n, a) })
   const tk = await ticket(h, 'student-photos')
-  const batchId = rid()
-  const r = await h.handle(post({ action: 'student-photo', ticket: tk, schoolId: SCHOOL, batchId, contactPerson: 'Mrs Rao', contactDetails: '9999999999', admissionNo: 'ADM/1', file: new File([await makeImage('png', 20, 20) as BlobPart], 'a.png') }))
+  const r = await h.handle(post({ ...photoFields(tk, rid()), file: new File([await makeImage('png', 20, 20) as BlobPart], '1234.png') }))
   assertEquals([r.status, (await body(r)).status], [200, 'already_in_batch'])
-  assertEquals(h.removed, [`student-photos/batches/${batchId}/${STUDENT}.png`])
+  assertEquals(h.removed, [...h.uploads.keys()])
 })
 
-Deno.test('admin photo batch: only the administrator; the gateway deletes exactly the photos the database released', async () => {
+Deno.test('admin photo batch: only the administrator; the gateway deletes only this batch\'s photos the database returned', async () => {
   const BATCH = '55555555-5555-4555-8555-555555555555'
-  const released = ['submissions/66666666-6666-4666-8666-666666666666.jpg', '../../etc/passwd', `batches/${BATCH}/${STUDENT}.png`]
-  const h = setup({
-    userRpc: (name) => name === 'admin_review_student_photo_batch'
-      ? { data: [{ applied: 2, skipped: 1, removable_paths: released }], error: null }
-      : name === 'admin_remove_student_photo_upload' ? { data: `batches/${BATCH}/${STUDENT}.jpg`, error: null } : { data: null, error: { message: 'unexpected' } },
-  })
-  const denied = await h.handle(post({ action: 'admin-photo-batch', op: 'review', id: BATCH, decision: 'approved' }))
+  const ok1 = `batches/${BATCH}/66666666-6666-4666-8666-666666666666.jpg`
+  const ok2 = `batches/${BATCH}/77777777-7777-4777-8777-777777777777.png`
+  const returned = [ok1, '../../etc/passwd', 'submissions/88888888-8888-4888-8888-888888888888.jpg', `batches/99999999-9999-4999-8999-999999999999/66666666-6666-4666-8666-666666666666.jpg`, ok2]
+  const h = setup({ userRpc: (name) => name === 'admin_delete_student_photo_batch' ? { data: returned, error: null } : { data: null, error: { message: 'unexpected' } } })
+  const denied = await h.handle(post({ action: 'admin-photo-batch', op: 'delete', id: BATCH }))
   assertEquals(denied.status, 403, 'no administrator session')
-  const r = await h.handle(post({ action: 'admin-photo-batch', op: 'review', id: BATCH, decision: 'approved' }, { auth: 'admin-jwt' }))
-  assertEquals([r.status, await body(r)], [200, { applied: 2, skipped: 1 }])
-  assertEquals(h.rpcCalls.find((c) => c.name === 'admin_review_student_photo_batch')?.asUser, true, 'runs with the administrator\'s own token')
-  assertEquals(h.removed, [`student-photos/${released[0]}`, `student-photos/${released[2]}`], 'only well-formed student-photo paths are deleted')
-  const rm = await h.handle(post({ action: 'admin-photo-batch', op: 'remove', id: rid() }, { auth: 'admin-jwt' }))
-  assertEquals(rm.status, 200)
-  assertEquals(h.removed.at(-1), `student-photos/batches/${BATCH}/${STUDENT}.jpg`)
-  const bad = await h.handle(post({ action: 'admin-photo-batch', op: 'review', id: BATCH, decision: 'maybe' }, { auth: 'admin-jwt' }))
-  assertEquals(bad.status, 400)
+  assertEquals(h.removed, [])
+  const r = await h.handle(post({ action: 'admin-photo-batch', op: 'delete', id: BATCH }, { auth: 'admin-jwt' }))
+  assertEquals([r.status, await body(r)], [200, { deleted: 5, notRemoved: 0 }])
+  assertEquals(h.rpcCalls.find((c) => c.name === 'admin_delete_student_photo_batch')?.asUser, true, 'runs with the administrator\'s own token')
+  assertEquals(h.removed, [`student-photos/${ok1}`, `student-photos/${ok2}`])
+  for (const bad of [{ op: 'review', id: BATCH }, { op: 'delete', id: 'nope' }]) {
+    assertEquals((await h.handle(post({ action: 'admin-photo-batch', ...bad }, { auth: 'admin-jwt' }))).status, 400)
+  }
 })
 
-Deno.test('admin photo batch: a reviewed batch answers no_change / invalid_status and deletes nothing', async () => {
-  const h = setup({ userRpc: (name) => ({ data: null, error: { message: name === 'admin_review_student_photo_batch' ? 'no_change' : 'invalid_status', code: 'P0001' } }) })
-  const r = await h.handle(post({ action: 'admin-photo-batch', op: 'review', id: rid(), decision: 'rejected' }, { auth: 'admin-jwt' }))
-  assertEquals([r.status, (await body(r)).error], [409, 'no_change'])
-  const rm = await h.handle(post({ action: 'admin-photo-batch', op: 'remove', id: rid() }, { auth: 'admin-jwt' }))
-  assertEquals([rm.status, (await body(rm)).error], [409, 'invalid_status'])
+Deno.test('admin photo batch: an unknown batch answers not_found and deletes nothing', async () => {
+  const h = setup({ userRpc: () => ({ data: null, error: { message: 'not_found', code: 'P0002' } }) })
+  const r = await h.handle(post({ action: 'admin-photo-batch', op: 'delete', id: rid() }, { auth: 'admin-jwt' }))
+  assertEquals([r.status, (await body(r)).error], [404, 'not_found'])
   assertEquals(h.removed, [])
 })

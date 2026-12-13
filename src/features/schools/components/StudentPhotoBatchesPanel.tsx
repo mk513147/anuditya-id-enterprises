@@ -1,9 +1,9 @@
-import { Check, ChevronDown, ChevronUp, Download, Loader2, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, Download, Loader2, Trash2 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { AdminCard } from '@/components/admin/AdminPageHeader'
 import { ConfirmDialog } from '@/components/admin/ConfirmDialog'
-import { StatusBadge, type BadgeTone } from '@/components/admin/StatusBadge'
+import { StatusBadge } from '@/components/admin/StatusBadge'
 import { ErrorState, SkeletonBlock } from '@/components/shared/QueryState'
 import { Button } from '@/components/ui/button'
 import { downloadBlob, exportDate } from '@/lib/download'
@@ -12,76 +12,39 @@ import { studentPhotoBatchRepository } from '@/services'
 import { describeError } from '@/services/errors'
 import type { StudentPhotoBatch, StudentPhotoBatchItem } from '@/services/types'
 import type { ID } from '@/types'
-import { usePhotoBatches, usePhotoBatchItems, useRemovePhotoBatchItem, useReviewPhotoBatch } from '../photoBatchHooks'
+import { useDeletePhotoBatch, usePhotoBatches, usePhotoBatchItems } from '../photoBatchHooks'
 
-const STATUS: Record<StudentPhotoBatch['status'], { label: string; tone: BadgeTone }> = {
-  pending: { label: 'Awaiting review', tone: 'gold' },
-  approved: { label: 'Approved', tone: 'green' },
-  rejected: { label: 'Rejected', tone: 'neutral' },
-}
-/** Photos shown at a time (each is a full photo, not a thumbnail): more on request. */
-const PAGE = 24
+/** Previews shown at a time: more on request. */
+const PAGE = 36
+/** Photos whose names do not follow the 4-5 digit rule go into this folder of the downloaded ZIP. */
+const OTHER_FOLDER = 'Other names'
 
-function Photo({ url, label }: { url?: string; label: string }) {
+const fileNameOf = (i: StudentPhotoBatchItem) => `${i.photoName}.${i.ext}`
+
+function ItemCard({ item }: { item: StudentPhotoBatchItem }) {
   return (
-    <figure className="min-w-0">
-      {url ? (
-        <img src={url} alt={label} className="aspect-[3/4] w-full rounded-md bg-surface object-cover" loading="lazy" decoding="async" />
+    <li className="min-w-0 rounded-xl border bg-white p-2">
+      {item.photoUrl ? (
+        <img src={item.photoUrl} alt={`Photo ${item.photoName}`} className="aspect-[3/4] w-full rounded-md bg-surface object-cover" loading="lazy" decoding="async" />
       ) : (
-        <div className="grid aspect-[3/4] w-full place-items-center rounded-md bg-surface px-1 text-center text-[11px] text-muted-ink">{label === 'Current photo' ? 'No current photo' : 'Preview unavailable'}</div>
+        <div className="grid aspect-[3/4] w-full place-items-center rounded-md bg-surface px-1 text-center text-[11px] text-muted-ink">Preview unavailable</div>
       )}
-      <figcaption className="mt-0.5 text-center text-[11px] text-muted-ink">{label === 'Current photo' ? 'Current' : 'New'}</figcaption>
-    </figure>
-  )
-}
-
-function ItemCard({ item, canRemove, onRemove, removing }: { item: StudentPhotoBatchItem; canRemove: boolean; onRemove: () => void; removing: boolean }) {
-  return (
-    <li className="rounded-xl border bg-white p-2.5">
-      <div className="grid grid-cols-2 gap-2">
-        <Photo url={item.appliedAt ? undefined : item.currentPhotoUrl} label="Current photo" />
-        <Photo url={item.newPhotoUrl} label="New photo" />
-      </div>
-      <p className="mt-2 truncate text-sm font-semibold text-navy-900" title={item.studentName}>{item.studentName}</p>
-      <p className="text-xs text-muted-ink">
-        Adm. <span className="font-mono">{item.admissionNo}</span> · {item.className}{item.section ? ` ${item.section}` : ''}
+      <p className={`mt-1.5 truncate text-sm font-semibold ${item.numbered ? 'font-mono text-navy-900' : 'text-gold-700'}`} title={fileNameOf(item)}>
+        {fileNameOf(item)}
       </p>
-      <p className="truncate text-xs text-muted-ink" title={item.originalName}>{item.originalName} · {formatBytes(item.sizeBytes)}</p>
-      {item.appliedAt && <p className="mt-1 text-xs font-medium text-emerald-700">Applied {formatDateTime(item.appliedAt)}</p>}
-      {canRemove && (
-        <Button type="button" variant="ghost" size="sm" className="mt-1 h-9 w-full text-destructive" disabled={removing} onClick={onRemove}>
-          <X aria-hidden /> Remove from upload
-        </Button>
-      )}
+      <p className="truncate text-[11px] text-muted-ink">{item.numbered ? formatBytes(item.sizeBytes) : `Other name · ${formatBytes(item.sizeBytes)}`}</p>
     </li>
   )
 }
 
 function BatchDetail({ batch, schoolName }: { batch: StudentPhotoBatch; schoolName: string }) {
   const { data, isPending, isError, refetch } = usePhotoBatchItems(batch.id)
-  const review = useReviewPhotoBatch()
-  const remove = useRemovePhotoBatchItem()
+  const remove = useDeletePhotoBatch()
   const [shown, setShown] = useState(PAGE)
-  const [confirm, setConfirm] = useState<'approved' | 'rejected' | null>(null)
+  const [confirm, setConfirm] = useState(false)
+  const [downloaded, setDownloaded] = useState(false)
   const [download, setDownload] = useState<{ done: number; total: number } | null>(null)
   const downloadAbort = useRef<AbortController | null>(null)
-  const pending = batch.status === 'pending'
-
-  const decide = (decision: 'approved' | 'rejected') =>
-    review.mutate(
-      { batchId: batch.id, decision },
-      {
-        onSuccess: (r) => {
-          setConfirm(null)
-          if (decision === 'rejected') toast.success('Upload rejected', { description: 'No student photo was changed; the uploaded photos were removed.' })
-          else toast.success(`${r.applied} student photo${r.applied === 1 ? '' : 's'} replaced`, { description: r.skipped ? `${r.skipped} skipped (the student was archived).` : undefined })
-        },
-        onError: (e) => {
-          setConfirm(null)
-          toast.error('The review could not be saved', { description: describeError(e, 'Please try again.') })
-        },
-      },
-    )
 
   const downloadZip = async (items: StudentPhotoBatchItem[]) => {
     const ctrl = new AbortController()
@@ -90,7 +53,11 @@ function BatchDetail({ batch, schoolName }: { batch: StudentPhotoBatch; schoolNa
     try {
       const { buildImageZip, IMAGE_EXPORT_LIMITS } = await import('@/lib/imageZipExport')
       const { blob, report } = await buildImageZip(
-        items.map((i) => ({ originalName: i.originalName, download: (signal) => studentPhotoBatchRepository.downloadItem(i.id, signal) })),
+        items.map((i) => ({
+          originalName: fileNameOf(i),
+          folder: i.numbered ? undefined : OTHER_FOLDER,
+          download: (signal) => studentPhotoBatchRepository.downloadItem(i.id, signal),
+        })),
         {
           title: `Student photos sent by ${batch.contactPerson} for ${schoolName} on ${formatDateTime(batch.createdAt)}`,
           signal: ctrl.signal,
@@ -100,7 +67,10 @@ function BatchDetail({ batch, schoolName }: { batch: StudentPhotoBatch; schoolNa
       )
       downloadBlob(`student-photos_${schoolName.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 40) || 'school'}_${exportDate(new Date(batch.createdAt))}.zip`, blob)
       const missing = report.missing.length + report.failed.length
-      toast.success(`${report.included.length} photo${report.included.length === 1 ? '' : 's'} downloaded`, { description: missing ? `${missing} could not be included (see README.txt in the ZIP).` : undefined })
+      setDownloaded(missing === 0)
+      toast.success(`${report.included.length} photo${report.included.length === 1 ? '' : 's'} downloaded`, {
+        description: missing ? `${missing} could not be included (see README.txt in the ZIP). Keep this upload until you have them.` : 'Check the ZIP, then delete this upload to free storage.',
+      })
     } catch (e) {
       if (!(e instanceof DOMException && e.name === 'AbortError')) toast.error('The ZIP could not be created', { description: e instanceof Error ? e.message : undefined })
     } finally {
@@ -109,56 +79,53 @@ function BatchDetail({ batch, schoolName }: { batch: StudentPhotoBatch; schoolNa
     }
   }
 
+  const deleteBatch = () =>
+    remove.mutate(batch.id, {
+      onSuccess: () => {
+        setConfirm(false)
+        toast.success('Upload deleted', { description: 'Its photos were removed from storage.' })
+      },
+      onError: (e) => {
+        setConfirm(false)
+        toast.error('The upload could not be deleted', { description: describeError(e, 'Please try again.') })
+      },
+    })
+
   if (isPending) return <SkeletonBlock className="m-4 h-40" />
   if (isError) return <div className="p-4"><ErrorState message="The photos of this upload could not be loaded." onRetry={() => void refetch()} /></div>
   const items = data ?? []
+  const others = items.filter((i) => !i.numbered).length
 
   return (
     <div className="border-t bg-surface/40 p-3 sm:p-4">
       {batch.note && <p className="mb-3 rounded-lg bg-white px-3 py-2 text-sm text-ink"><span className="font-medium">Note:</span> {batch.note}</p>}
       <div className="flex flex-wrap gap-2">
-        {pending && (
-          <>
-            <Button type="button" className="h-11" disabled={!items.length || review.isPending} onClick={() => setConfirm('approved')}>
-              <Check aria-hidden /> Approve and replace {items.length} photo{items.length === 1 ? '' : 's'}
-            </Button>
-            <Button type="button" variant="outline" className="h-11 text-destructive" disabled={review.isPending} onClick={() => setConfirm('rejected')}>
-              <X aria-hidden /> Reject upload
-            </Button>
-          </>
-        )}
-        {items.length > 0 && batch.status !== 'rejected' && (
+        {items.length > 0 && (
           download ? (
             <Button type="button" variant="outline" className="h-11" onClick={() => downloadAbort.current?.abort()}>
               <Loader2 className="animate-spin" aria-hidden /> Preparing ZIP… {download.done} of {download.total} · Cancel
             </Button>
           ) : (
-            <Button type="button" variant="outline" className="h-11" onClick={() => void downloadZip(items)}>
-              <Download aria-hidden /> Download as ZIP
+            <Button type="button" className="h-11" onClick={() => void downloadZip(items)}>
+              <Download aria-hidden /> Download {items.length} photo{items.length === 1 ? '' : 's'} as ZIP
             </Button>
           )
         )}
+        <Button type="button" variant="outline" className="h-11 text-destructive" disabled={remove.isPending || !!download} onClick={() => setConfirm(true)}>
+          <Trash2 aria-hidden /> Delete upload
+        </Button>
       </div>
-      {pending && (
-        <p className="mt-2 text-xs text-muted-ink">
-          Check each new photo against the student. Remove any wrong photo first; approving replaces the current photo of every student listed, and the replaced photos are deleted.
-        </p>
-      )}
+      <p className="mt-2 text-xs text-muted-ink">
+        The ZIP keeps the school&apos;s file names{others ? `; the ${others} photo${others === 1 ? '' : 's'} with other names ${others === 1 ? 'is' : 'are'} in the "${OTHER_FOLDER}" folder` : ''}.
+        Delete the upload once you have the photos: it frees storage. Student records are not changed by these photos.
+      </p>
 
       {items.length === 0 ? (
-        <p className="mt-4 text-sm text-muted-ink">{batch.status === 'rejected' ? 'This upload was rejected; its photos were removed.' : 'No photos are left in this upload.'}</p>
+        <p className="mt-4 text-sm text-muted-ink">No photos are left in this upload.</p>
       ) : (
         <>
-          <ul className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6" aria-label="Photos in this upload">
-            {items.slice(0, shown).map((item) => (
-              <ItemCard
-                key={item.id}
-                item={item}
-                canRemove={pending}
-                removing={remove.isPending && remove.variables === item.id}
-                onRemove={() => remove.mutate(item.id, { onError: (e) => toast.error('The photo could not be removed', { description: describeError(e, 'Please try again.') }) })}
-              />
-            ))}
+          <ul className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8" aria-label="Photos in this upload">
+            {items.slice(0, shown).map((item) => <ItemCard key={item.id} item={item} />)}
           </ul>
           {items.length > shown && (
             <Button type="button" variant="outline" className="mt-3 h-11 w-full" onClick={() => setShown((n) => n + PAGE)}>
@@ -169,43 +136,33 @@ function BatchDetail({ batch, schoolName }: { batch: StudentPhotoBatch; schoolNa
       )}
 
       <ConfirmDialog
-        open={confirm === 'approved'}
-        onOpenChange={(o) => !o && setConfirm(null)}
-        title={`Replace ${items.length} student photo${items.length === 1 ? '' : 's'}?`}
-        description="Each student's current photo is replaced by the photo in this upload, and the replaced photos are deleted. This cannot be undone."
-        confirmLabel="Approve and replace"
-        loading={review.isPending}
-        onConfirm={() => decide('approved')}
-      />
-      <ConfirmDialog
-        open={confirm === 'rejected'}
-        onOpenChange={(o) => !o && setConfirm(null)}
-        title="Reject this upload?"
-        description="No student photo is changed. The photos in this upload are deleted."
-        confirmLabel="Reject upload"
+        open={confirm}
+        onOpenChange={(o) => !o && setConfirm(false)}
+        title={`Delete this upload of ${items.length} photo${items.length === 1 ? '' : 's'}?`}
+        description={downloaded ? 'The photos are removed from storage. Your downloaded ZIP is not affected. This cannot be undone.' : 'You have not downloaded these photos on this page yet. They are removed from storage for good. This cannot be undone.'}
+        confirmLabel="Delete upload"
         destructive
-        loading={review.isPending}
-        onConfirm={() => decide('rejected')}
+        loading={remove.isPending}
+        onConfirm={deleteBatch}
       />
     </div>
   )
 }
 
-/** Student photos that schools sent as a ZIP (public "Submit Student Photos"): reviewed here before they are used. */
+/** Student photos that schools sent as a ZIP (public "Submit Student Photos"): downloaded here as a ZIP, then deleted. */
 export function StudentPhotoBatchesPanel({ schoolId, schoolName }: { schoolId: ID; schoolName: string }) {
   const { data, isPending, isError, refetch } = usePhotoBatches(schoolId)
   const [open, setOpen] = useState<ID | null>(null)
-  const pending = data?.filter((b) => b.status === 'pending').length ?? 0
 
   return (
-    <AdminCard title="Student photos sent as a ZIP" action={pending ? <StatusBadge tone="gold">{`${pending} awaiting review`}</StatusBadge> : undefined}>
+    <AdminCard title="Student photos sent as a ZIP" action={data?.length ? <StatusBadge tone="gold">{`${data.length} to download`}</StatusBadge> : undefined}>
       {isPending ? (
         <SkeletonBlock className="m-4 h-24" />
       ) : isError ? (
         <div className="p-4"><ErrorState message="The photo uploads could not be loaded." onRetry={() => void refetch()} /></div>
       ) : !data?.length ? (
         <p className="p-4 text-sm text-muted-ink sm:p-6">
-          No photo uploads yet. Schools can send all their students&apos; photos in one ZIP on the File Upload page; each photo is matched to the student by its admission number.
+          No photo uploads. Schools can send all their students&apos; photos in one ZIP on the File Upload page (named with 4-5 digit numbers); you download them here as a ZIP.
         </p>
       ) : (
         <ul className="divide-y">
@@ -227,7 +184,6 @@ export function StudentPhotoBatchesPanel({ schoolId, schoolName }: { schoolId: I
                       From {b.contactPerson} · {b.contactDetails}
                     </span>
                   </span>
-                  <StatusBadge tone={STATUS[b.status].tone}>{STATUS[b.status].label}</StatusBadge>
                   {expanded ? <ChevronUp className="size-4 text-muted-ink" aria-hidden /> : <ChevronDown className="size-4 text-muted-ink" aria-hidden />}
                   <span className="sr-only">{expanded ? 'Hide photos' : 'Show photos'}</span>
                 </button>

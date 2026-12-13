@@ -37,20 +37,18 @@ export interface StudentPhotoBatchRecord {
   contactPerson: string
   contactDetails: string
   note?: string
-  status: 'pending' | 'approved' | 'rejected'
   createdAt: string
-  reviewedAt?: string
 }
 export interface StudentPhotoUploadRecord {
   id: ID
   batchId: ID
-  studentId: ID
+  photoName: string
   originalName: string
+  ext: 'jpg' | 'png'
   sizeBytes: number
   blob: Blob
   url?: string
   createdAt: string
-  appliedAt?: string
 }
 
 export const pad5 = (n: number) => String(n).padStart(5, '0')

@@ -51,7 +51,7 @@ all seven test files were executed in an in-memory PostgreSQL emulator (PGlite) 
   and `storage.buckets`/`storage.objects` with RLS on;
 - supplies a tiny pgTAP-compatible set of functions (`plan`, `ok`, `is`, `isnt`, `throws_ok`, `lives_ok`, `is_empty`, `finish`).
 
-Results of the latest local emulator run (2026-12-13): all 25 migrations apply in order, `seed.sql` loads, **642 assertions pass, 0 fail**.
+Results of the latest local emulator run (2026-12-13): all 26 migrations apply in order, `seed.sql` loads, **637 assertions pass, 0 fail**.
 **Mutation check:** seven deliberate weakenings (anon `SELECT` on students, RLS disabled on orders, anon execute on an admin
 function, tracking that ignores the code, public bucket, an anon storage policy, update grant on the approval column) were
 each caught by at least one test.

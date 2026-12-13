@@ -2,24 +2,27 @@ import { describe, expect, it } from 'vitest'
 import { readImageZip, ZIP_LIMITS } from '@/lib/zipImport'
 import { jpegFile, pngFile, webpFile } from '@/test/imageFixtures'
 import { buildZip, zipFile } from '@/test/zipFixtures'
-import { admissionFromFileName, inspectZipStudentPhoto, STUDENT_PHOTO_ZIP_EXT, STUDENT_PHOTO_ZIP_LIMITS, STUDENT_PHOTO_ZIP_MAX_IMAGE_BYTES } from './studentPhotoBatch'
+import { inspectZipStudentPhoto, isNumberedName, photoNameOf, STUDENT_PHOTO_ZIP_EXT, STUDENT_PHOTO_ZIP_LIMITS, STUDENT_PHOTO_ZIP_MAX_IMAGE_BYTES } from './studentPhotoBatch'
 
-describe('admission number from a photo file name', () => {
-  it('takes the name without its extension, ignoring surrounding spaces and folders', () => {
-    expect(admissionFromFileName('2024-0153.jpg')).toBe('2024-0153')
-    expect(admissionFromFileName('ADM101.JPEG')).toBe('ADM101')
-    expect(admissionFromFileName(' 77 .png')).toBe('77')
-    expect(admissionFromFileName('class-6/2024-0153.jpg')).toBe('2024-0153')
+describe('the name a photo keeps (photoNameOf) and the 4-5 digit rule', () => {
+  it('takes the file name without folder or extension, spaces trimmed', () => {
+    expect(photoNameOf('0412.jpg')).toBe('0412')
+    expect(photoNameOf('class-6/23451.JPEG')).toBe('23451')
+    expect(photoNameOf(' 7788 .png')).toBe('7788')
+    expect(photoNameOf('wall (9).jpg')).toBe('wall (9)')
+    expect(photoNameOf('प्रिया.jpg')).toBe('प्रिया')
   })
 
-  it('"_" stands for "/", which a file name cannot contain', () => {
-    expect(admissionFromFileName('ADM_2024_153.jpg')).toBe('ADM/2024/153')
+  it('writes characters Windows cannot use as "_", drops control characters, and has nothing for an empty name', () => {
+    expect(photoNameOf('Rahul: front?.jpg')).toBe('Rahul_ front_')
+    expect(photoNameOf('a\u0007b.jpg')).toBe('ab')
+    expect(photoNameOf('.jpg')).toBe('')
+    expect(photoNameOf(`${'x'.repeat(200)}.jpg`)).toHaveLength(120)
   })
 
-  it('refuses names that are not admission numbers', () => {
-    for (const name of ['Asha Verma.jpg', 'IMG 0001.jpg', 'photo(1).png', '_153.jpg', '153_.jpg', `${'1'.repeat(21)}.jpg`, '.jpg', 'प्रिया.jpg']) {
-      expect(admissionFromFileName(name), name).toBeNull()
-    }
+  it('numbered means exactly 4 or 5 digits', () => {
+    for (const n of ['0412', '1234', '23451']) expect(isNumberedName(n), n).toBe(true)
+    for (const n of ['123', '123456', '12a4', 'image00015_3', '04 12', '']) expect(isNumberedName(n), n).toBe(false)
   })
 })
 

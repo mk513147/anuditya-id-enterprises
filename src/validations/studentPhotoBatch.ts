@@ -3,8 +3,9 @@ import { schoolImageSubmissionSchema, type SchoolImageSubmissionValues } from '.
 
 /**
  * "Submit Student Photos (ZIP)" (client decision, December 2026): a school sends up to 500 photos in one ZIP, each at
- * most 3 MB, each named with the student's admission number (for example 2024-0153.jpg). The ZIP is read in the browser
- * and never uploaded; each photo is compressed and sent on its own, then matched to the student on the server.
+ * most 3 MB, named with a 4-5 digit number (for example 0412.jpg). Photos are NOT matched to students: the administrator
+ * downloads the batch as a ZIP. Other names are listed and sent only when the sender chooses to include them. The ZIP
+ * is read in the browser and never uploaded; each photo is compressed and sent on its own.
  */
 export const STUDENT_PHOTO_ZIP_MAX_IMAGES = 500
 export const STUDENT_PHOTO_ZIP_MAX_IMAGE_BYTES = 3 * 1024 * 1024
@@ -23,21 +24,28 @@ export const STUDENT_PHOTO_ZIP_LIMITS = {
 /** Student photos are JPG or PNG only (the server and the student-photos bucket accept nothing else). */
 export const STUDENT_PHOTO_ZIP_EXT = /\.(jpe?g|png)$/i
 
-/** As the students table allows them: letters, digits, "-" and "/" (migration 20261011150004), at most 20 characters. */
-export const ADMISSION_NO = /^[A-Za-z0-9/-]{1,20}$/
+/** The naming rule the client asked for: 4 or 5 digits, for example 0412.jpg or 23451.png. */
+export const PHOTO_NUMBER = /^[0-9]{4,5}$/
 
-export const FILE_NAME_HINT = 'Name each photo with the student\'s admission number, for example 2024-0153.jpg. File names cannot contain "/", so write "_" instead: ADM/153 becomes ADM_153.jpg.'
+export const FILE_NAME_HINT = 'Name each photo with a 4 or 5 digit number, for example 0412.jpg or 23451.jpg. Photos with other names are listed, and you can choose to send them too.'
 
 /**
- * The admission number a photo's file name stands for, or null when the name is not one. The extension and surrounding
- * spaces are ignored; "_" stands for "/" (which a file name cannot contain). Case is kept: the server ignores it.
+ * The name a photo keeps in the administrator's download: its file name without folder or extension, with the characters
+ * Windows cannot use in a file name (: * ? " |) written as "_", at most 120 characters; '' when nothing is left. The same
+ * rule as the server (photoNameOf in supabase/functions/submissions/handler.ts), so duplicates are found here first.
  */
-export function admissionFromFileName(name: string): string | null {
-  const base = name.split(/[\\/]/).pop() ?? ''
-  const dot = base.lastIndexOf('.')
-  const stem = (dot > 0 ? base.slice(0, dot) : base).trim().replace(/_/g, '/')
-  return ADMISSION_NO.test(stem) && !stem.startsWith('/') && !stem.endsWith('/') ? stem : null
+export function photoNameOf(fileName: string): string {
+  const base = (fileName.split(/[\\/]/).pop() ?? '')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069<>]/g, '')
+    .trim()
+  const stem = base.replace(/\.(?:jpe?g|png)$/i, '').replace(/[:*?"|]/g, '_').trim()
+  const limited = [...stem].slice(0, 120).join('').trim()
+  return limited === '.' || limited === '..' ? '' : limited
 }
+
+/** True when the name follows the 4-5 digit rule. */
+export const isNumberedName = (photoName: string) => PHOTO_NUMBER.test(photoName)
 
 /** Same fields and rules as the other school forms: school, contact person, contact details, optional note. */
 export const studentPhotoBatchSchema = schoolImageSubmissionSchema

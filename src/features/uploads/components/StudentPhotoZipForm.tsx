@@ -15,13 +15,13 @@ import { formatBytes } from '@/lib/format'
 import { waMessages } from '@/lib/whatsapp'
 import { studentPhotoBatchRepository } from '@/services'
 import { describeError, isRepositoryError } from '@/services/errors'
-import type { StudentPhotoSubmitResult } from '@/services/types'
 import { CONTACT_PERSON_MAX } from '@/validations/fileSubmission'
 import { IMAGE_NOTE_MAX } from '@/validations/schoolImage'
 import {
-  admissionFromFileName,
   FILE_NAME_HINT,
   inspectZipStudentPhoto,
+  isNumberedName,
+  photoNameOf,
   STUDENT_PHOTO_ZIP_EXT,
   STUDENT_PHOTO_ZIP_LIMITS,
   STUDENT_PHOTO_ZIP_MAX_IMAGE_BYTES,
@@ -39,9 +39,12 @@ const inputCls = 'h-11 text-base'
 const CONCURRENCY = 4
 
 interface Photo extends QueueItem {
-  admissionNo: string
-  /** The server's answer, kept for the summary ('not_matched' and 'ambiguous' are shown as "not accepted"). */
-  result?: StudentPhotoSubmitResult
+  /** The name the photo keeps in the administrator's download (file name without extension). */
+  photoName: string
+  /** Follows the 4-5 digit rule: always sent. */
+  numbered: boolean
+  /** For other names: sent only when the sender ticks it. */
+  include: boolean
 }
 interface ZipState {
   archiveName: string
@@ -52,8 +55,9 @@ interface ZipState {
 
 const pct = (done: number, total: number) => (total ? Math.round((done / total) * 100) : 0)
 const MAX_MB = STUDENT_PHOTO_ZIP_MAX_IMAGE_BYTES / (1024 * 1024)
+const selected = (p: Photo) => p.numbered || p.include
 
-/** Reads the ZIP in the browser: every photo is checked and compressed; names that are not admission numbers are skipped. */
+/** Reads the ZIP in the browser: every photo is checked and compressed; the same name twice is sent once. */
 async function readZip(file: File, signal: AbortSignal, onProgress: (p: { done: number; total: number }) => void): Promise<ZipState> {
   const { readImageZip, ZIP_LIMITS } = await import('@/lib/zipImport')
   const { images, skipped } = await readImageZip(file, {
@@ -65,21 +69,24 @@ async function readZip(file: File, signal: AbortSignal, onProgress: (p: { done: 
     imageKinds: 'JPG or PNG photos',
   })
   const photos: Photo[] = []
-  const byAdmission = new Map<string, string>()
+  const byName = new Map<string, string>()
   const notes = [...skipped]
   for (const img of images) {
-    const admissionNo = admissionFromFileName(img.name)
-    if (!admissionNo) {
-      notes.push({ name: img.name, reason: 'The file name is not an admission number' })
+    const photoName = photoNameOf(img.name)
+    if (!photoName) {
+      notes.push({ name: img.name, reason: 'The photo has no usable file name' })
       continue
     }
-    const key = admissionNo.toLowerCase()
-    if (byAdmission.has(key)) {
-      notes.push({ name: img.name, reason: `Same admission number as ${byAdmission.get(key)} (only the first is sent)` })
+    const key = photoName.toLowerCase()
+    if (byName.has(key)) {
+      notes.push({ name: img.name, reason: `Same name as ${byName.get(key)} (only the first is sent)` })
       continue
     }
-    byAdmission.set(key, img.name)
-    photos.push({ key: `${photos.length}:${img.name}`, file: img.file, status: 'ready', admissionNo })
+    byName.set(key, img.name)
+    // The file keeps only its own name (no ZIP folder): that name is what the administrator's download uses.
+    const base = img.name.split(/[\\/]/).pop() || img.name
+    const f = base === img.file.name ? img.file : new File([img.file], base, { type: img.file.type })
+    photos.push({ key: `${photos.length}:${img.name}`, file: f, status: 'ready', photoName, numbered: isNumberedName(photoName), include: false })
   }
   return { archiveName: file.name, originalBytes: file.size, photos, skipped: notes }
 }
@@ -102,37 +109,74 @@ function SummaryList({ title, items, tone }: { title: string; items: { name: str
   )
 }
 
-const reasonFor = (p: Photo) =>
-  p.result === 'not_matched' ? `No student with admission number ${p.admissionNo} in this school`
-    : p.result === 'ambiguous' ? `More than one student has admission number ${p.admissionNo}: please contact us`
-      : p.message ?? 'Not accepted'
+/** Photos whose names are not 4-5 digit numbers: listed, each with a tick box to send it anyway. */
+function OtherNames({ photos, disabled, onChange }: { photos: Photo[]; disabled: boolean; onChange: (keys: string[], include: boolean) => void }) {
+  const others = photos.filter((p) => !p.numbered)
+  if (!others.length) return null
+  const open = others.filter((p) => p.status === 'ready' || p.status === 'failed')
+  const included = others.filter((p) => p.include).length
+  return (
+    <fieldset className="mt-2 rounded-xl border border-gold-400/60 bg-white px-3 py-2 text-sm" data-testid="student-zip-other-names">
+      <legend className="px-1 font-medium text-gold-700">
+        Other file names ({others.length}) · {included ? `${included} will be sent` : 'not sent unless you tick them'}
+      </legend>
+      <p className="text-xs text-muted-ink">These names are not 4 or 5 digit numbers. Tick the photos you want to send anyway; they keep their names.</p>
+      {open.length > 1 && (
+        <div className="mt-1.5 flex flex-wrap gap-2">
+          <Button type="button" variant="outline" size="sm" className="h-9" disabled={disabled} onClick={() => onChange(open.map((p) => p.key), true)}>
+            Include all
+          </Button>
+          <Button type="button" variant="ghost" size="sm" className="h-9" disabled={disabled} onClick={() => onChange(open.map((p) => p.key), false)}>
+            Skip all
+          </Button>
+        </div>
+      )}
+      <ul className="mt-1.5 max-h-56 space-y-1 overflow-y-auto">
+        {others.map((p) => {
+          const sent = p.status === 'done' || p.status === 'duplicate'
+          return (
+            <li key={p.key}>
+              <label className="flex min-h-9 cursor-pointer items-center gap-2 text-sm [overflow-wrap:anywhere]">
+                <input
+                  type="checkbox"
+                  className="size-4 shrink-0 accent-royal-600"
+                  checked={p.include}
+                  disabled={disabled || sent || p.status === 'uploading'}
+                  onChange={(e) => onChange([p.key], e.target.checked)}
+                />
+                <span className="font-medium text-ink">{p.file.name}</span>
+                {sent && <span className="text-xs text-emerald-700">sent</span>}
+              </label>
+            </li>
+          )
+        })}
+      </ul>
+    </fieldset>
+  )
+}
 
 function Result({ zip, onReset }: { zip: ZipState; onReset: () => void }) {
   const headingRef = useRef<HTMLHeadingElement>(null)
   useEffect(() => headingRef.current?.focus(), [])
-  const sent = zip.photos.filter((p) => p.result === 'submitted' || p.result === 'already_in_batch').length
+  const sent = zip.photos.filter((p) => p.status === 'done' || p.status === 'duplicate').length
   const refused = zip.photos.filter((p) => p.status === 'invalid')
+  const notChosen = zip.photos.filter((p) => !selected(p))
   return (
     <div role="status" className="rounded-[var(--radius-card)] border bg-white p-4 shadow-card sm:p-6">
       <h2 ref={headingRef} tabIndex={-1} className="flex items-start gap-2 text-xl font-extrabold text-navy-900 outline-none">
         <CheckCircle2 className="mt-0.5 size-6 shrink-0 text-emerald-600" aria-hidden />
-        {sent ? `${sent} student photo${sent === 1 ? '' : 's'} sent for review` : 'No photos were sent'}
+        {sent ? `${sent} student photo${sent === 1 ? '' : 's'} sent` : 'No photos were sent'}
       </h2>
       <p className="mt-1 text-sm text-ink">
         From <span className="font-medium [overflow-wrap:anywhere]">{zip.archiveName}</span>
-        {refused.length ? ` · ${refused.length} not matched to a student` : ''}
+        {refused.length ? ` · ${refused.length} not accepted` : ''}
+        {notChosen.length ? ` · ${notChosen.length} with other names not sent` : ''}
         {zip.skipped.length ? ` · ${zip.skipped.length} skipped in the ZIP` : ''}.
       </p>
-      {sent > 0 && (
-        <p className="mt-1 text-sm text-muted-ink">
-          Our team checks every photo before it replaces a student&apos;s photo, and may contact you about this upload.
-        </p>
-      )}
-      <SummaryList title="Not matched to a student" items={refused.map((p) => ({ name: p.file.name, reason: reasonFor(p) }))} tone="warn" />
+      {sent > 0 && <p className="mt-1 text-sm text-muted-ink">Our team has received the photos and may contact you about them.</p>}
+      <SummaryList title="Not accepted" items={refused.map((p) => ({ name: p.file.name, reason: p.message ?? 'Not accepted' }))} tone="warn" />
+      <SummaryList title="Other names you did not send" items={notChosen.map((p) => ({ name: p.file.name, reason: 'Not a 4 or 5 digit number' }))} tone="muted" />
       <SummaryList title="Skipped in the ZIP" items={zip.skipped} tone="muted" />
-      {refused.length > 0 && (
-        <p className="mt-3 text-sm text-muted-ink">Fix the file names (or the student records) and send those photos in a new ZIP.</p>
-      )}
       <DemoSubmissionNotice className="mt-4" />
       <Button type="button" variant="outline" className="mt-4 h-11" onClick={onReset}>
         <RotateCcw aria-hidden /> Send another ZIP
@@ -142,10 +186,11 @@ function Result({ zip, onReset }: { zip: ZipState; onReset: () => void }) {
 }
 
 /**
- * "Submit Student Photos (ZIP)" (public). A school sends up to 500 photos in one ZIP, each named with the student's
- * admission number. The ZIP is read and every photo checked and compressed in the browser (the ZIP itself is never
- * uploaded); each photo is then sent on its own, matched to the student on the server and kept in a pending batch until
- * the administrator approves it. Failed photos stay in the list and "Retry" sends only those.
+ * "Submit Student Photos (ZIP)" (public). A school sends up to 500 photos in one ZIP, named with 4-5 digit numbers
+ * (photos with other names are listed and sent only when ticked). The ZIP is read and every photo checked and compressed
+ * in the browser (the ZIP itself is never uploaded); each photo is then sent on its own and kept in one batch, which the
+ * administrator downloads as a ZIP. Photos are not matched to student records. Failed photos stay in the list and
+ * "Retry" sends only those.
  */
 export function StudentPhotoZipForm() {
   const zipInput = useRef<HTMLInputElement>(null)
@@ -202,17 +247,21 @@ export function StudentPhotoZipForm() {
   }
 
   const patch = (key: string, p: Partial<Photo>) => setZip((z) => (z ? { ...z, photos: z.photos.map((x) => (x.key === key ? { ...x, ...p } : x)) } : z))
+  const setIncluded = (keys: string[], include: boolean) => {
+    const set = new Set(keys)
+    setZip((z) => (z ? { ...z, photos: z.photos.map((x) => (set.has(x.key) && !x.numbered ? { ...x, include } : x)) } : z))
+  }
 
   const counts = (photos: Photo[]) => ({
-    ready: photos.filter((p) => p.status === 'ready').length,
-    failed: photos.filter((p) => p.status === 'failed').length,
+    ready: photos.filter((p) => selected(p) && p.status === 'ready').length,
+    failed: photos.filter((p) => selected(p) && p.status === 'failed').length,
     sent: photos.filter((p) => p.status === 'done' || p.status === 'duplicate').length,
     refused: photos.filter((p) => p.status === 'invalid').length,
   })
 
   const onValid = async (v: StudentPhotoBatchValues) => {
     if (inFlight.current || !zip) return
-    const todo = zip.photos.filter((p) => p.status === 'ready' || p.status === 'failed')
+    const todo = zip.photos.filter((p) => selected(p) && (p.status === 'ready' || p.status === 'failed'))
     if (!todo.length) {
       setFinished(true)
       return
@@ -225,7 +274,7 @@ export function StudentPhotoZipForm() {
     let stopped: string | null = null
     let unavailable = false
     // Outcomes tracked locally as well: React state is only visible on the next render.
-    const outcome = new Map(zip.photos.map((p) => [p.key, p.status]))
+    const outcome = new Map(todo.map((p) => [p.key, p.status]))
     try {
       let ticket: string | undefined
       try {
@@ -234,7 +283,8 @@ export function StudentPhotoZipForm() {
         setAlert(describeError(e, 'Please complete the security check and try again.'))
         return
       }
-      const thisRun = startBatchRun(zip.photos)
+      // The progress bar counts only the photos being sent (not the other names left unticked).
+      const thisRun = startBatchRun(zip.photos.filter(selected))
       setRun(thisRun)
       const update = (key: string, p: Partial<Photo>) => {
         if (p.status) outcome.set(key, p.status)
@@ -246,11 +296,10 @@ export function StudentPhotoZipForm() {
         update(photo.key, { status: 'uploading', message: undefined })
         try {
           const result = await studentPhotoBatchRepository.submit(
-            { batchId: batchId.current, schoolId: v.schoolId, contactPerson: v.contactPerson, contactDetails: v.contactDetails, note: v.note?.trim() || undefined, admissionNo: photo.admissionNo, ticket },
+            { batchId: batchId.current, schoolId: v.schoolId, contactPerson: v.contactPerson, contactDetails: v.contactDetails, note: v.note?.trim() || undefined, ticket },
             photo.file,
           )
-          const status = result === 'submitted' ? 'done' : result === 'already_in_batch' ? 'duplicate' : 'invalid'
-          update(photo.key, { status, result })
+          update(photo.key, { status: result === 'submitted' ? 'done' : 'duplicate' })
         } catch (e) {
           if (isRepositoryError(e, 'school_unavailable')) {
             unavailable = true
@@ -264,7 +313,7 @@ export function StudentPhotoZipForm() {
           update(photo.key, { status: refused ? 'invalid' : 'failed', message: describeError(e, 'Sending failed. You can retry.') })
         }
       }, ctrl.signal)
-      // Photos that never started (stopped / cancelled) go back to "ready" so a retry sends them.
+      // Photos that never started (stopped / cancelled) go back to "failed" so a retry sends them.
       for (const p of todo) if (outcome.get(p.key) === 'uploading') update(p.key, { status: 'failed', message: 'Not sent (stopped).' })
       const left = [...outcome.values()].filter((s) => s === 'ready' || s === 'failed').length
       if (unavailable) {
@@ -307,20 +356,22 @@ export function StudentPhotoZipForm() {
   if (finished && zip) return <Result zip={zip} onReset={startOver} />
 
   const c = zip ? counts(zip.photos) : null
-  const compressedBytes = zip?.photos.reduce((n, p) => n + p.file.size, 0) ?? 0
+  const numbered = zip?.photos.filter((p) => p.numbered).length ?? 0
+  const sendBytes = zip?.photos.filter(selected).reduce((n, p) => n + p.file.size, 0) ?? 0
   const retryOnly = !!c && c.failed > 0 && c.ready === 0
   const busy = running || !!reading
+  const nothingChosen = !!c && c.ready + c.failed === 0 && c.sent === 0
 
   return (
     <form onSubmit={onSubmit} noValidate aria-busy={busy} className="rounded-[var(--radius-card)] border bg-white p-4 shadow-card sm:p-6" aria-labelledby="sp-title">
       <h2 id="sp-title" className="text-xl font-extrabold text-navy-900">Submit Student Photos (ZIP)</h2>
       <p className="mt-1 text-sm text-muted-ink">
         Send all your students&apos; photos at once: one ZIP file with up to {STUDENT_PHOTO_ZIP_MAX_IMAGES} JPG or PNG photos, each at most {MAX_MB} MB.
-        Each photo is matched to the student by its file name. Fields marked * are required.
+        Fields marked * are required.
       </p>
       <p className="mt-3 flex items-start gap-2 rounded-xl bg-gold-100 px-4 py-3 text-sm text-navy-900">
         <Info className="mt-0.5 size-4 shrink-0 text-gold-700" aria-hidden />
-        <span>{FILE_NAME_HINT} The students must already be registered with us for this school.</span>
+        <span>{FILE_NAME_HINT}</span>
       </p>
 
       <fieldset disabled={busy} className="mt-5 grid gap-x-4 sm:grid-cols-2">
@@ -390,15 +441,17 @@ export function StudentPhotoZipForm() {
             <div className="rounded-xl bg-surface px-3 py-3 text-sm" data-testid="student-zip-summary">
               <p className="font-medium text-navy-900 [overflow-wrap:anywhere]">{zip.archiveName}</p>
               <p className="mt-0.5 text-ink" aria-live="polite">
-                {zip.photos.length} photo{zip.photos.length === 1 ? '' : 's'} ready
-                {zip.photos.length > 0 && ` · ${formatBytes(compressedBytes)} to send (the ZIP was ${formatBytes(zip.originalBytes)})`}
+                {numbered} photo{numbered === 1 ? '' : 's'} named with a number
+                {zip.photos.length > numbered && ` · ${zip.photos.length - numbered} with other names`}
+                {sendBytes > 0 && ` · ${formatBytes(sendBytes)} to send (the ZIP was ${formatBytes(zip.originalBytes)})`}
                 {c.sent ? ` · ${c.sent} sent` : ''}
-                {c.refused ? ` · ${c.refused} not matched` : ''}
+                {c.refused ? ` · ${c.refused} not accepted` : ''}
                 {c.failed ? ` · ${c.failed} failed` : ''}
               </p>
+              <OtherNames photos={zip.photos} disabled={running} onChange={setIncluded} />
               <SummaryList title="Skipped" items={zip.skipped} tone="warn" />
               {c.refused > 0 && !running && (
-                <SummaryList title="Not matched to a student" items={zip.photos.filter((p) => p.status === 'invalid').map((p) => ({ name: p.file.name, reason: reasonFor(p) }))} tone="warn" />
+                <SummaryList title="Not accepted" items={zip.photos.filter((p) => p.status === 'invalid').map((p) => ({ name: p.file.name, reason: p.message ?? 'Not accepted' }))} tone="warn" />
               )}
             </div>
           )}
@@ -413,13 +466,13 @@ export function StudentPhotoZipForm() {
 
       <p className="mt-2 flex items-start gap-2 rounded-xl bg-royal-50 px-4 py-3 text-sm text-navy-900">
         <Info className="mt-0.5 size-4 shrink-0 text-royal-600" aria-hidden />
-        Photos are made smaller on your device before sending (they stay sharp for printing). Our team reviews them before they replace any student&apos;s photo.
+        Photos are made smaller on your device before sending (they stay sharp for printing) and keep their file names.
       </p>
 
       <div className="mt-4">{verification.widget}</div>
 
       <LeaveGuard active={running || !!reading} />
-      {running && run && zip && <BatchProgress ref={progressRef} queue={zip.photos} run={run} id="sp-progress" />}
+      {running && run && zip && <BatchProgress ref={progressRef} queue={zip.photos.filter(selected)} run={run} id="sp-progress" />}
 
       {alert && !running && (
         <div role="alert" className="mt-4 rounded-2xl border border-destructive/30 bg-red-50 p-4 sm:p-5">
@@ -435,7 +488,7 @@ export function StudentPhotoZipForm() {
       )}
 
       <div className="mt-5 flex flex-wrap gap-2">
-        <Button type="submit" size="lg" className="h-12 w-full sm:w-auto" disabled={busy || !verification.configured || (!!zip && zip.photos.length === 0)}>
+        <Button type="submit" size="lg" className="h-12 w-full sm:w-auto" disabled={busy || !verification.configured || (!!zip && (zip.photos.length === 0 || nothingChosen))}>
           {running ? <Loader2 className="animate-spin" aria-hidden /> : retryOnly ? <RotateCcw aria-hidden /> : <Send aria-hidden />}
           {running ? 'Sending photos…' : retryOnly ? `Retry ${c!.failed} failed` : c && c.ready ? `Send ${c.ready} photo${c.ready === 1 ? '' : 's'}` : c && c.sent ? 'Finish' : 'Send photos'}
         </Button>
@@ -445,6 +498,9 @@ export function StudentPhotoZipForm() {
           </Button>
         )}
       </div>
+      {nothingChosen && (
+        <p className="mt-2 text-sm text-muted-ink">No photo is named with a number. Tick the photos with other names that you want to send.</p>
+      )}
     </form>
   )
 }

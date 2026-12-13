@@ -10,25 +10,14 @@ export const usePhotoBatches = (schoolId: ID) =>
 export const usePhotoBatchItems = (batchId: ID | null) =>
   useQuery({ queryKey: ['photo-batches', 'items', batchId], queryFn: () => studentPhotoBatchRepository.listItems(batchId as ID), enabled: !!batchId, staleTime: 0, gcTime: 0 })
 
-/** Schools with student-photo uploads waiting for review (the reminder on the Schools page). */
-export const usePendingPhotoBatchCounts = () =>
-  useQuery({ queryKey: ['photo-batches', 'pending'], queryFn: () => studentPhotoBatchRepository.pendingBatchCounts(), staleTime: 0, retry: false })
+/** Schools with student-photo ZIPs still stored (not yet downloaded and deleted): the reminder on the Schools page. */
+export const usePhotoBatchCounts = () =>
+  useQuery({ queryKey: ['photo-batches', 'counts'], queryFn: () => studentPhotoBatchRepository.batchCounts(), staleTime: 0, retry: false })
 
-function useRefresh() {
+export function useDeletePhotoBatch() {
   const qc = useQueryClient()
-  // Students' photos change on approval, so the student lists and details are refreshed too.
-  return () => Promise.all([qc.invalidateQueries({ queryKey: ['photo-batches'] }), qc.invalidateQueries({ queryKey: ['students'] })])
-}
-
-export function useReviewPhotoBatch() {
-  const refresh = useRefresh()
   return useMutation({
-    mutationFn: (v: { batchId: ID; decision: 'approved' | 'rejected' }) => studentPhotoBatchRepository.review(v.batchId, v.decision),
-    onSuccess: refresh,
+    mutationFn: (batchId: ID) => studentPhotoBatchRepository.deleteBatch(batchId),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['photo-batches'] }),
   })
-}
-
-export function useRemovePhotoBatchItem() {
-  const refresh = useRefresh()
-  return useMutation({ mutationFn: (itemId: ID) => studentPhotoBatchRepository.removeItem(itemId), onSuccess: refresh })
 }

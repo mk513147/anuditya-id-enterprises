@@ -304,7 +304,7 @@ Verified locally (no Docker; Deno 2.9.6):
   - key selection and fail-closed configuration;
   - the `fetch` backend's headers, encoding and error handling.
 - The function graph: 13 local modules, 420 KB, no npm packages. `deno bundle` output: 423 KB (240 KB gzipped).
-- **DB emulator:** all 25 migrations, 642 assertions.
+- **DB emulator:** all 26 migrations, 637 assertions.
 - Browser unit tests and production build.
 
 Not verified (requires the staging steps above):
@@ -335,43 +335,40 @@ any folder part, control and direction-override characters, and `<` `>`. At most
 
 Release order: any. The migration is additive, and the frontend falls back if the column is missing (error 42703).
 
-## Student photos in a ZIP (migration 25, `20261024090001`)
+## Student photos in a ZIP (migrations 25 and 26)
 
-A school sends up to **500 student photos in one ZIP** from the File Upload page ("Submit Student Photos (ZIP)"). Each
-photo is named with the student's admission number (`1234.jpg`; `_` stands for `/`, so `2024_17.jpg` is `2024/17`).
-Nothing changes for a student until an administrator approves the batch.
+Migration 25 (`20261024090001`) added the batches; migration 26 (`20261025090001`, client decision 13 December 2026)
+removed the matching to students. A school sends up to **500 photos in one ZIP** from the File Upload page ("Submit
+Student Photos (ZIP)"). The administrator downloads them as a ZIP and then deletes the upload. **No student record is
+ever changed by these photos.**
+
+**Names.** Photos should be named with a 4 or 5 digit number (`0412.jpg`, `23451.png`). Photos with other names are
+listed on the form, each with a tick box ("Include all" / "Skip all"); they are sent only when ticked, and keep their
+names. The name a photo keeps is its file name without folder or extension; `:` `*` `?` `"` `|` become `_`; at most
+120 characters (`photoNameOf`, the same rule in the browser and the gateway). The same name twice in one ZIP is sent once.
 
 **In the browser** (`StudentPhotoZipForm`, `zipImport.ts`, `studentPhotoBatch.ts`):
 - The ZIP is read piece by piece (`Blob.slice`), never whole. Limits: 500 photos, 3 MB per photo, 1600 MB archive,
   2000 entries; JPEG or PNG judged by content, not by extension.
-- Names that are not an admission number and repeated admission numbers are listed and skipped.
 - Every photo is reduced before sending (longest side 1600 px; a JPEG over 512 KB is re-saved at quality 0.9 when that
   saves at least 10%). Nothing over 2 MB is ever sent.
 - Four photos are sent at a time, with the progress bar and the leave-page warning. Failed photos can be retried.
 - One Turnstile check covers the batch: scope `student-photos`, at most 550 uses, valid for one hour.
 
 **In the gateway** (action `student-photo`), in this order: ticket, rate limits (`STUDENT_PHOTO_*`), eligible school,
-admission-number pattern, `gateway_match_student` (no match or more than one match is answered **before** the image is
-decoded), the image pipeline, storage at `student-photos/batches/<batch>/<student>.<ext>`, then
-`gateway_submit_student_photo` (removes the stored object if registration fails). The answer per photo is
-`submitted`, `already_in_batch`, `not_matched` or `ambiguous`. A batch that has been reviewed refuses new photos (409).
+a usable name, the image pipeline, storage at `student-photos/batches/<batch>/<random uuid>.<ext>`, then
+`gateway_submit_student_photo` (removes the stored object if registration fails, or if the batch already holds that
+name, e.g. a retry). The answer per photo is `submitted` or `already_in_batch`.
 
-**The administrator** sees pending batches on the Schools page (reminder) and on the school's page (panel): current
-photo beside the new photo, remove one photo, approve or reject the whole batch, download the batch as a ZIP. Remove,
-approve and reject go through gateway action `admin-photo-batch` (`op: remove | review`): the gateway calls
-`admin_remove_student_photo_upload` / `admin_review_student_photo_batch` **with the administrator's own token**
-(`is_admin()` is checked in the database), then deletes the returned objects with the service role. The browser still
-cannot delete any stored object (D-RET; database tests 05 and 09 unchanged), and the gateway deletes only paths the
-database returned that look like student photos.
-- **Approve:** each photo becomes its student's photo (archived students are skipped); the replaced photos are deleted
-  if nothing else refers to them.
-- **Reject:** the batch's photos are unregistered and deleted; students are unchanged.
+**The administrator** sees a reminder on the Schools page while uploads are stored, and on the school's page a panel per
+upload: previews with file names, **Download as ZIP** (numbered photos at the top level, other names in an
+`Other names` folder) and **Delete upload**. Delete goes through gateway action `admin-photo-batch` (`op: delete`): the
+gateway calls `admin_delete_student_photo_batch` **with the administrator's own token** (`is_admin()` is checked in the
+database), then deletes the returned objects with the service role, only paths inside that batch's folder. The browser
+still cannot delete any stored object (D-RET; database tests 05 and 09 unchanged).
 
-**Known trade-off.** The `not_matched` answer tells a sender whether an admission number exists at that school. This is
-limited by Turnstile, the ticket cap and `STUDENT_PHOTO_IP`, and it reveals nothing else about the student.
+**Storage.** Photos are kept in the `student-photos` bucket until the administrator deletes the upload (R2 later). The
+orphan tool (`supabase/maintenance`) also checks the `batches/` folder.
 
-**Storage.** Pending photos are kept in the `student-photos` bucket until R2 replaces it. The orphan tool
-(`supabase/maintenance`) now also checks the `batches/` folder.
-
-Release order: migration first, then the gateway, then the frontend. The migration is additive (two new tables, four
-functions, no change to existing data).
+Release order for migration 26: apply the migration, deploy the gateway, then publish the website, close together
+(between the migration and the gateway deploy, ZIP photo uploads fail; nothing else is affected).

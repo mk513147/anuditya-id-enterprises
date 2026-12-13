@@ -57,7 +57,6 @@ export type Scope = keyof typeof SCOPES
 /** Ticket lifetime per scope (default TICKET_SECONDS): a 500-photo ZIP can take a while on a slow connection. */
 const SCOPE_SECONDS: Partial<Record<Scope, number>> = { 'student-photos': 3600 }
 /** Admission numbers as the students table allows them (migration 20261011150004). */
-const ADMISSION_NO = /^[A-Za-z0-9/-]{1,20}$/
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v)
@@ -90,6 +89,17 @@ export function safeName(raw: unknown, fallback: string): string {
     .trim()
   const limited = [...cleaned].slice(0, 255).join('').trim()
   return limited && limited !== '.' && limited !== '..' ? limited : fallback
+}
+
+/**
+ * The name a ZIP student photo gets in the administrator's download: the file name without folder or extension, with the
+ * characters Windows cannot use in a file name (: * ? " |) written as "_". At most 120 characters; '' when nothing is
+ * left. The browser applies the same rule (photoNameOf in src/validations/studentPhotoBatch.ts).
+ */
+export function photoNameOf(raw: unknown): string {
+  const stem = safeName(raw, '').replace(/\.(?:jpe?g|png)$/i, '').replace(/[:*?"|]/g, '_').trim()
+  const limited = [...stem].slice(0, 120).join('').trim()
+  return limited === '.' || limited === '..' ? '' : limited
 }
 
 /** Replaces the extension with the one the content really has (the stored name never claims another type). */
@@ -184,7 +194,6 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
     const m = error.message ?? ''
     if (m === 'school_unavailable') return refuse(422, 'school_unavailable', 'This school is not accepting submissions.')
     if (m === 'duplicate_image') return refuse(409, 'duplicate_image', 'This image has already been added to this school.')
-    if (m === 'batch_closed') return refuse(409, 'invalid_input', 'This upload has already been reviewed by our team. Please start a new upload for any remaining photos.')
     if (m === 'not_authorized' || error.code === '42501') return refuse(403, 'permission_denied', 'You do not have permission to do that, or your session has expired. Please sign in again.')
     if (error.code === 'P0002' || m === 'not_found') return refuse(404, 'not_found', 'That record was not found.')
     if (['invalid_photo', 'invalid_file', 'invalid_image', 'invalid_input'].includes(m) || ['22023', '23514', '23502', '22P02', '22007', '22008', '22001', '23505'].includes(error.code ?? '')) {
@@ -340,11 +349,10 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
   }
 
   /**
-   * One student photo from a school's ZIP (the browser reads the ZIP, names each photo after the student's admission
-   * number, compresses it and sends it here). The photo is matched to the student in THIS school, validated and stored
-   * under a path the gateway chooses; it is registered in the school's pending batch. Nothing changes on the student's
-   * record until the administrator approves the batch. Answers 'not_matched' / 'ambiguous' (nothing stored) when no
-   * single student of the school has that admission number.
+   * One student photo from a school's ZIP (the browser reads the ZIP, compresses each photo and sends it here with its
+   * file name). Photos are NOT matched to students (client decision, December 2026): the photo is validated, stored
+   * under a random name the gateway chooses and registered in the school's batch under the school's own file name,
+   * which the administrator's download uses. The same name twice in one batch is stored once.
    */
   async function studentPhoto(form: FormData, key: string) {
     await ticketFor(form, 'student-photos', key)
@@ -355,24 +363,17 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
     await limit('STUDENT_PHOTO_SCHOOL', `student-photo:school:${schoolId.slice(0, 64)}`)
     await limit('STUDENT_PHOTO_GLOBAL', 'student-photo:global')
     await eligibleSchool(schoolId)
-    const admissionNo = text(form, 'admissionNo', 40).trim()
-    if (!ADMISSION_NO.test(admissionNo)) throw refuse(400, 'invalid_input', 'The file name must be the student\'s admission number.', { field: 'file' })
-    // Matched BEFORE the photo is decoded: a photo for an unknown student costs no image processing and is never stored.
-    const match = await backend.rpc('gateway_match_student', { p_school_id: schoolId, p_admission_no: admissionNo })
-    if (match.error) throw fromDatabase(match.error, 'file')
-    const m = (match.data as { status: string; student_id: string | null }[] | null)?.[0]
-    if (m?.status === 'not_matched' || m?.status === 'ambiguous') return { status: m.status }
-    if (m?.status !== 'matched' || !isUuid(m.student_id)) throw refuse(500, 'unknown', 'The photo could not be checked. Please try again.')
     const photo = file(form, 'file')
     if (!photo) throw refuse(400, 'invalid_input', 'Please choose a photo.', { field: 'file' })
+    const photoName = photoNameOf(photo.name)
+    if (!photoName) throw refuse(400, 'invalid_input', 'This photo has no usable file name.', { field: 'file' })
     const img = await image(photo, STUDENT_PHOTO, 'file')
-    // One object per student per batch: a retry finds its own object, a second photo for the same student is refused.
-    const path = `batches/${batchId}/${m.student_id}.${img.ext}`
+    const path = `batches/${batchId}/${crypto.randomUUID()}.${img.ext}`
     const stored = await backend.upload('student-photos', path, img.data, img.mime, '0')
     const { data, error } = await backend.rpc('gateway_submit_student_photo', {
       p_batch_id: batchId, p_school_id: schoolId, p_contact_person: text(form, 'contactPerson', 200), p_contact_details: text(form, 'contactDetails', 200),
-      p_note: text(form, 'note', 1000) || null, p_student_id: m.student_id, p_storage_path: path,
-      p_original_name: withExtension(safeName(photo.name, `${admissionNo.replace(/\//g, '_')}.${img.ext}`), img.ext, ['jpg', 'jpeg', 'png']),
+      p_note: text(form, 'note', 1000) || null, p_photo_name: photoName, p_storage_path: path,
+      p_original_name: safeName(photo.name, `${photoName}.${img.ext}`),
     })
     if (error) {
       if (stored === 'stored') await backend.remove('student-photos', path).catch(() => undefined) // created by this request, not registered
@@ -380,7 +381,7 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
     }
     const r = (data as { status: string; registered_path: string }[] | null)?.[0]
     if (r?.status !== 'submitted' && r?.status !== 'already_in_batch') throw refuse(500, 'unknown', 'The photo could not be confirmed. Please try again.')
-    // The batch already holds a photo for this student under another name (e.g. .png then .jpg): ours is not used.
+    // A retry, or the same name twice: the batch already holds that name under another object, so ours is not used.
     if (stored === 'stored' && r.registered_path !== path) await backend.remove('student-photos', path).catch(() => undefined)
     return { status: r.status }
   }
@@ -394,37 +395,27 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
   }
 
   /**
-   * The administrator's decisions on a student-photo batch. The database function runs with the administrator's own token
-   * (it checks is_admin() and returns only objects nothing references any more); the gateway then deletes those objects
-   * with the service role. The browser never deletes storage objects itself.
+   * The administrator deletes a student-photo batch (after downloading it). The database function runs with the
+   * administrator's own token (it checks is_admin() and returns the batch's stored paths); the gateway then deletes those
+   * objects with the service role. The browser never deletes storage objects itself.
    */
   async function adminPhotoBatch(req: Request, form: FormData) {
     const jwt = await adminSession(req)
     const op = text(form, 'op', 20)
     const id = text(form, 'id', 64)
-    if (!isUuid(id)) throw refuse(400, 'invalid_input', 'Unsupported request.')
-    const isPhoto = (p: unknown): p is string => typeof p === 'string' && /^(?:submissions\/[0-9a-f-]{36}|batches\/[0-9a-f-]{36}\/[0-9a-f-]{36})\.(?:jpg|png)$/.test(p)
-    const removeAll = async (paths: string[]) => {
-      for (const p of paths.filter(isPhoto)) await backend.remove('student-photos', p).catch(() => log({ event: 'photo_not_removed', action: 'admin-photo-batch' }))
+    if (op !== 'delete' || !isUuid(id)) throw refuse(400, 'invalid_input', 'Unsupported request.')
+    const res = await backend.userRpc(jwt, 'admin_delete_student_photo_batch', { p_batch_id: id })
+    if (res.error) throw fromDatabase(res.error)
+    const paths = Array.isArray(res.data) ? res.data : []
+    const isBatchPhoto = (p: unknown): p is string => typeof p === 'string' && new RegExp(`^batches/${id}/[0-9a-f-]{36}\\.(?:jpg|png)$`).test(p)
+    let notRemoved = 0
+    for (const p of paths.filter(isBatchPhoto)) {
+      await backend.remove('student-photos', p).catch(() => {
+        notRemoved++
+        log({ event: 'photo_not_removed', action: 'admin-photo-batch' })
+      })
     }
-    const refused = (e: RpcError) =>
-      e.message === 'no_change' ? refuse(409, 'no_change', 'This upload has already been reviewed.')
-        : e.message === 'invalid_status' ? refuse(409, 'invalid_status', 'This upload has already been reviewed, so its photos can no longer be changed.')
-          : fromDatabase(e)
-    if (op === 'remove') {
-      const res = await backend.userRpc(jwt, 'admin_remove_student_photo_upload', { p_upload_id: id })
-      if (res.error) throw refused(res.error)
-      await removeAll([res.data as string])
-      return { ok: true }
-    }
-    const decision = text(form, 'decision', 20)
-    if (op !== 'review' || (decision !== 'approved' && decision !== 'rejected')) throw refuse(400, 'invalid_input', 'Unsupported request.')
-    const res = await backend.userRpc(jwt, 'admin_review_student_photo_batch', { p_batch_id: id, p_decision: decision })
-    if (res.error) throw refused(res.error)
-    const r = (res.data as { applied: number; skipped: number; removable_paths: string[] | null }[] | null)?.[0]
-    if (!r) throw refuse(500, 'unknown', 'The review could not be confirmed. Please refresh the page.')
-    await removeAll(r.removable_paths ?? [])
-    return { applied: Number(r.applied), skipped: Number(r.skipped) }
+    return { deleted: paths.length, notRemoved }
   }
 
   async function adminImage(req: Request, form: FormData) {

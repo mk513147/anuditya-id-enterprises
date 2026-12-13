@@ -22,7 +22,9 @@ describe('student photos as a ZIP', () => {
   it('the form explains the limits and the file names, and offers a keyboard-usable .zip picker', () => {
     const html = wrap(<StudentPhotoZipForm />)
     expect(html).toContain('up to 500 JPG or PNG photos, each at most 3 MB')
-    expect(html).toContain('ADM/153 becomes ADM_153.jpg')
+    expect(html).toContain('4 or 5 digit number, for example 0412.jpg')
+    expect(html).toContain('you can choose to send them too')
+    expect(html).not.toContain('admission number')
     expect(html).toMatch(/<input[^>]*type="file"[^>]*accept="\.zip,application\/zip,application\/x-zip-compressed"/)
     expect(html).toMatch(/<button[^>]*type="button"[^>]*>[\s\S]*Choose ZIP file/)
     expect(html).toContain('made smaller on your device')

@@ -74,8 +74,7 @@ describe('the submission gateway (Edge Function) calls real database functions w
   it('finds the submission and image-registration calls', () => {
     expect(new Set(calls.map((c) => c.name))).toEqual(new Set([
       'submit_student', 'submit_feedback', 'submit_school_file', 'school_image_already_present', 'submit_school_image', 'admin_set_service_image', 'admin_register_school_image',
-      'gateway_record_student_photo_name', 'gateway_match_student', 'gateway_submit_student_photo',
-      'admin_review_student_photo_batch', 'admin_remove_student_photo_upload',
+      'gateway_record_student_photo_name', 'gateway_submit_student_photo', 'admin_delete_student_photo_batch',
     ]))
   })
 

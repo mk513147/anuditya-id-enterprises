@@ -1,17 +1,17 @@
 import { Users } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { usePendingPhotoBatchCounts } from '../photoBatchHooks'
+import { usePhotoBatchCounts } from '../photoBatchHooks'
 
-/** Schools whose student-photo ZIP uploads wait for the administrator's review. Hidden when there are none. */
+/** Schools whose student-photo ZIPs are waiting to be downloaded (and then deleted). Hidden when there are none. */
 export function PendingPhotoBatchesBanner() {
-  const { data } = usePendingPhotoBatchCounts()
+  const { data } = usePhotoBatchCounts()
   if (!data?.length) return null
   const total = data.reduce((n, s) => n + s.count, 0)
   return (
-    <section aria-label="Student photo uploads awaiting review" className="mb-4 rounded-2xl border border-gold-400/50 bg-gold-100/40 p-4">
+    <section aria-label="Student photo ZIPs to download" className="mb-4 rounded-2xl border border-gold-400/50 bg-gold-100/40 p-4">
       <p className="flex items-center gap-2 text-sm font-bold text-navy-900">
         <Users className="size-4 shrink-0 text-gold-700" aria-hidden />
-        {total} student photo upload{total === 1 ? '' : 's'} (ZIP) {total === 1 ? 'is' : 'are'} awaiting your review
+        {total} student photo ZIP{total === 1 ? '' : 's'} received: download and then delete {total === 1 ? 'it' : 'them'} to free storage
       </p>
       <ul className="mt-2 flex flex-wrap gap-2">
         {data.slice(0, 12).map((s) => (

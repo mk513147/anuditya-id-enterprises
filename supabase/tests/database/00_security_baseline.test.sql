@@ -75,9 +75,9 @@ select is(
 select is(
   (select array_agg(p.proname::text order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public' and p.proname like 'admin\_%' and has_function_privilege('authenticated', p.oid, 'execute')),
-  array['admin_clear_service_image', 'admin_create_order', 'admin_register_school_image', 'admin_remove_student_photo_upload', 'admin_review_file', 'admin_review_school_image', 'admin_review_student',
-        'admin_review_student_photo_batch', 'admin_rotate_tracking_code', 'admin_set_order_status', 'admin_set_primary_school_image', 'admin_set_service_image', 'admin_summary'],
-  'authenticated can execute the thirteen administrator functions (each re-checks is_admin)');
+  array['admin_clear_service_image', 'admin_create_order', 'admin_delete_student_photo_batch', 'admin_register_school_image', 'admin_review_file', 'admin_review_school_image', 'admin_review_student',
+        'admin_rotate_tracking_code', 'admin_set_order_status', 'admin_set_primary_school_image', 'admin_set_service_image', 'admin_summary'],
+  'authenticated can execute the twelve administrator functions (each re-checks is_admin)');
 select is(
   (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public' and p.proname like 'admin\_%' and has_function_privilege('anon', p.oid, 'execute'))::int,

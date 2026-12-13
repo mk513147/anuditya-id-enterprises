@@ -54,7 +54,7 @@ export function AdminSchoolsPage() {
       key: 'name',
       header: 'School',
       cell: (s) => (
-        <Link to={`/admin/schools/${s.id}`} className="-my-3 inline-flex min-h-11 items-center rounded font-semibold text-navy-900 hover:text-royal-600 hover:underline">
+        <Link to={`/admin/schools/${s.id}`} className="-my-2.5 inline-flex items-center rounded py-2.5 font-semibold text-navy-900 hover:text-royal-600 hover:underline">
           {s.name}
         </Link>
       ),

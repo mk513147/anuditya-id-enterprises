@@ -20,7 +20,7 @@ export const serviceColumns = (on: ServiceActionHandler): Column<Service>[] => [
           {createElement(getIcon(s.icon), { className: 'size-5' })}
         </span>
         <span className="min-w-0">
-          <button type="button" onClick={() => on(s, 'preview')} className="-my-3 inline-flex min-h-11 max-w-full items-center rounded text-left font-semibold text-navy-900 [overflow-wrap:anywhere] hover:text-royal-600 hover:underline">
+          <button type="button" onClick={() => on(s, 'preview')} className="-my-2.5 inline-flex max-w-full items-center rounded py-2.5 text-left font-semibold text-navy-900 [overflow-wrap:anywhere] hover:text-royal-600 hover:underline">
             {s.title}
           </button>
           <span className="block text-xs font-normal text-muted-ink">{s.tagline}</span>

@@ -68,7 +68,7 @@ export function AdminStudentsPage() {
       header: 'Student',
       cell: (s) => (
         <span>
-          <Link to={`/admin/students/${s.id}`} className="-my-3 inline-flex min-h-11 items-center rounded font-semibold text-navy-900 hover:text-royal-600 hover:underline">
+          <Link to={`/admin/students/${s.id}`} className="-my-2.5 inline-flex items-center rounded py-2.5 font-semibold text-navy-900 hover:text-royal-600 hover:underline">
             {s.name}
           </Link>
           <span className="block font-mono text-xs font-normal text-muted-ink">{s.referenceNo}</span>

@@ -12,7 +12,7 @@ export const adminOrderColumns: Column<AdminOrder>[] = [
     header: 'Order',
     cell: (o) => (
       <span>
-        <Link to={`/admin/orders/${o.id}`} className="-my-3 inline-flex min-h-11 items-center rounded font-mono text-[13px] font-semibold text-navy-900 hover:text-royal-600 hover:underline">
+        <Link to={`/admin/orders/${o.id}`} className="-my-2.5 inline-flex items-center rounded py-2.5 font-mono text-[13px] font-semibold text-navy-900 hover:text-royal-600 hover:underline">
           {o.orderNo}
         </Link>
         <span className="block text-xs font-normal text-muted-ink">{o.service}</span>

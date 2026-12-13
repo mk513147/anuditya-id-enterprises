@@ -32,7 +32,7 @@ export const adColumns = (on: AdActionHandler): Column<AdminAdvertisement>[] => 
         <button
           type="button"
           onClick={() => on(a, 'preview')}
-          className="-my-3 inline-flex min-h-11 max-w-full items-center rounded text-left font-semibold text-navy-900 [overflow-wrap:anywhere] hover:text-royal-600 hover:underline"
+          className="-my-2.5 inline-flex max-w-full items-center rounded py-2.5 text-left font-semibold text-navy-900 [overflow-wrap:anywhere] hover:text-royal-600 hover:underline"
         >
           {a.title}
         </button>

@@ -12,7 +12,7 @@ export const feedbackColumns = (onOpen: (f: Feedback) => void): Column<Feedback>
     header: 'Submitted by',
     cell: (f) => (
       <span className="min-w-0">
-        <button type="button" onClick={() => onOpen(f)} className="-my-3 inline-flex min-h-11 max-w-full items-center rounded text-left font-semibold text-navy-900 [overflow-wrap:anywhere] hover:text-royal-600 hover:underline">
+        <button type="button" onClick={() => onOpen(f)} className="-my-2.5 inline-flex max-w-full items-center rounded py-2.5 text-left font-semibold text-navy-900 [overflow-wrap:anywhere] hover:text-royal-600 hover:underline">
           {f.name}
         </button>
         {f.organization && <span className="block text-xs font-normal text-muted-ink">{f.organization}</span>}

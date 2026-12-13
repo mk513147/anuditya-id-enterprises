@@ -5,6 +5,7 @@ import { mockFeedbackRepository } from './feedback'
 import { mockFileRepository } from './files'
 import { mockOrderRepository } from './orders'
 import { mockSchoolRepository } from './schools'
+import { mockStudentPhotoBatchRepository } from './studentPhotoBatches'
 import { mockStudentRepository } from './students'
 import { mockVerificationRepository } from './verification'
 
@@ -19,4 +20,5 @@ export const demoRepositories = {
   schoolRepository: mockSchoolRepository,
   dashboardRepository: mockDashboardRepository,
   verificationRepository: mockVerificationRepository,
+  studentPhotoBatchRepository: mockStudentPhotoBatchRepository,
 }

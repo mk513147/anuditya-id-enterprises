@@ -29,7 +29,7 @@ export interface Backend {
   schoolIsActive(schoolId: string): Promise<boolean>
   /** Service-role upload that never overwrites; 'exists' when the object is already there (an idempotent retry). */
   upload(bucket: string, path: string, data: Uint8Array, contentType: string, cacheControl: string): Promise<'stored' | 'exists'>
-  /** Service-role removal of an object THIS request created and could not register. */
+  /** Service-role removal of an object THIS request created and could not register, or one the database reported as no longer referenced. */
   remove(bucket: string, path: string): Promise<void>
   rpc(name: string, args: Record<string, unknown>): Promise<{ data: unknown; error: RpcError | null }>
   /** The user id when the token is a valid session of the administrator (profiles.role = 'admin'), else null. */
@@ -51,8 +51,13 @@ export interface HandlerDeps {
 /** Largest request body accepted (a 10 MB spreadsheet plus the form fields). */
 export const MAX_BODY_BYTES = 11 * 1024 * 1024
 export const TICKET_SECONDS = 600
-export const SCOPES = { student: 3, feedback: 3, 'school-file': 3, 'school-image': 25 } as const
+/** Uses per ticket: a form and its retries; a whole batch for school images; a whole ZIP (500 photos + retries) for student photos. */
+export const SCOPES = { student: 3, feedback: 3, 'school-file': 3, 'school-image': 25, 'student-photos': 550 } as const
 export type Scope = keyof typeof SCOPES
+/** Ticket lifetime per scope (default TICKET_SECONDS): a 500-photo ZIP can take a while on a slow connection. */
+const SCOPE_SECONDS: Partial<Record<Scope, number>> = { 'student-photos': 3600 }
+/** Admission numbers as the students table allows them (migration 20261011150004). */
+const ADMISSION_NO = /^[A-Za-z0-9/-]{1,20}$/
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v)
@@ -179,6 +184,7 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
     const m = error.message ?? ''
     if (m === 'school_unavailable') return refuse(422, 'school_unavailable', 'This school is not accepting submissions.')
     if (m === 'duplicate_image') return refuse(409, 'duplicate_image', 'This image has already been added to this school.')
+    if (m === 'batch_closed') return refuse(409, 'invalid_input', 'This upload has already been reviewed by our team. Please start a new upload for any remaining photos.')
     if (m === 'not_authorized' || error.code === '42501') return refuse(403, 'permission_denied', 'You do not have permission to do that, or your session has expired. Please sign in again.')
     if (error.code === 'P0002' || m === 'not_found') return refuse(404, 'not_found', 'That record was not found.')
     if (['invalid_photo', 'invalid_file', 'invalid_image', 'invalid_input'].includes(m) || ['22023', '23514', '23502', '22P02', '22007', '22008', '22001', '23505'].includes(error.code ?? '')) {
@@ -215,7 +221,7 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
       if (v.reason === 'unavailable') throw refuse(503, 'verification_failed', 'The security check is unavailable right now. Please try again in a minute.')
       throw VERIFY_FAILED()
     }
-    const expires = Math.floor(now() / 1000) + TICKET_SECONDS
+    const expires = Math.floor(now() / 1000) + (SCOPE_SECONDS[scope as Scope] ?? TICKET_SECONDS)
     const ticket = await signTicket(config.ticketSecret, { s: scope, k: key, x: expires, n: b64url(crypto.getRandomValues(new Uint8Array(16))), u: SCOPES[scope as Scope] })
     return { ticket, expiresAt: new Date(expires * 1000).toISOString(), uses: SCOPES[scope as Scope] }
   }
@@ -333,11 +339,96 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
     return { status }
   }
 
-  async function adminImage(req: Request, form: FormData) {
+  /**
+   * One student photo from a school's ZIP (the browser reads the ZIP, names each photo after the student's admission
+   * number, compresses it and sends it here). The photo is matched to the student in THIS school, validated and stored
+   * under a path the gateway chooses; it is registered in the school's pending batch. Nothing changes on the student's
+   * record until the administrator approves the batch. Answers 'not_matched' / 'ambiguous' (nothing stored) when no
+   * single student of the school has that admission number.
+   */
+  async function studentPhoto(form: FormData, key: string) {
+    await ticketFor(form, 'student-photos', key)
+    const schoolId = text(form, 'schoolId', 64)
+    const batchId = text(form, 'batchId', 64)
+    if (!isUuid(batchId)) throw refuse(400, 'invalid_input', 'Unsupported request.')
+    await limit('STUDENT_PHOTO_IP', `student-photo:ip:${key}`)
+    await limit('STUDENT_PHOTO_SCHOOL', `student-photo:school:${schoolId.slice(0, 64)}`)
+    await limit('STUDENT_PHOTO_GLOBAL', 'student-photo:global')
+    await eligibleSchool(schoolId)
+    const admissionNo = text(form, 'admissionNo', 40).trim()
+    if (!ADMISSION_NO.test(admissionNo)) throw refuse(400, 'invalid_input', 'The file name must be the student\'s admission number.', { field: 'file' })
+    // Matched BEFORE the photo is decoded: a photo for an unknown student costs no image processing and is never stored.
+    const match = await backend.rpc('gateway_match_student', { p_school_id: schoolId, p_admission_no: admissionNo })
+    if (match.error) throw fromDatabase(match.error, 'file')
+    const m = (match.data as { status: string; student_id: string | null }[] | null)?.[0]
+    if (m?.status === 'not_matched' || m?.status === 'ambiguous') return { status: m.status }
+    if (m?.status !== 'matched' || !isUuid(m.student_id)) throw refuse(500, 'unknown', 'The photo could not be checked. Please try again.')
+    const photo = file(form, 'file')
+    if (!photo) throw refuse(400, 'invalid_input', 'Please choose a photo.', { field: 'file' })
+    const img = await image(photo, STUDENT_PHOTO, 'file')
+    // One object per student per batch: a retry finds its own object, a second photo for the same student is refused.
+    const path = `batches/${batchId}/${m.student_id}.${img.ext}`
+    const stored = await backend.upload('student-photos', path, img.data, img.mime, '0')
+    const { data, error } = await backend.rpc('gateway_submit_student_photo', {
+      p_batch_id: batchId, p_school_id: schoolId, p_contact_person: text(form, 'contactPerson', 200), p_contact_details: text(form, 'contactDetails', 200),
+      p_note: text(form, 'note', 1000) || null, p_student_id: m.student_id, p_storage_path: path,
+      p_original_name: withExtension(safeName(photo.name, `${admissionNo.replace(/\//g, '_')}.${img.ext}`), img.ext, ['jpg', 'jpeg', 'png']),
+    })
+    if (error) {
+      if (stored === 'stored') await backend.remove('student-photos', path).catch(() => undefined) // created by this request, not registered
+      throw fromDatabase(error, 'file')
+    }
+    const r = (data as { status: string; registered_path: string }[] | null)?.[0]
+    if (r?.status !== 'submitted' && r?.status !== 'already_in_batch') throw refuse(500, 'unknown', 'The photo could not be confirmed. Please try again.')
+    // The batch already holds a photo for this student under another name (e.g. .png then .jpg): ours is not used.
+    if (stored === 'stored' && r.registered_path !== path) await backend.remove('student-photos', path).catch(() => undefined)
+    return { status: r.status }
+  }
+
+  async function adminSession(req: Request): Promise<string> {
     const jwt = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '')
     const uid = jwt ? await backend.adminUserId(jwt) : null
     if (!uid) throw refuse(403, 'permission_denied', 'You do not have permission to do that, or your session has expired. Please sign in again.')
     await limit('ADMIN_IMAGE_USER', `admin:user:${uid}`)
+    return jwt
+  }
+
+  /**
+   * The administrator's decisions on a student-photo batch. The database function runs with the administrator's own token
+   * (it checks is_admin() and returns only objects nothing references any more); the gateway then deletes those objects
+   * with the service role. The browser never deletes storage objects itself.
+   */
+  async function adminPhotoBatch(req: Request, form: FormData) {
+    const jwt = await adminSession(req)
+    const op = text(form, 'op', 20)
+    const id = text(form, 'id', 64)
+    if (!isUuid(id)) throw refuse(400, 'invalid_input', 'Unsupported request.')
+    const isPhoto = (p: unknown): p is string => typeof p === 'string' && /^(?:submissions\/[0-9a-f-]{36}|batches\/[0-9a-f-]{36}\/[0-9a-f-]{36})\.(?:jpg|png)$/.test(p)
+    const removeAll = async (paths: string[]) => {
+      for (const p of paths.filter(isPhoto)) await backend.remove('student-photos', p).catch(() => log({ event: 'photo_not_removed', action: 'admin-photo-batch' }))
+    }
+    const refused = (e: RpcError) =>
+      e.message === 'no_change' ? refuse(409, 'no_change', 'This upload has already been reviewed.')
+        : e.message === 'invalid_status' ? refuse(409, 'invalid_status', 'This upload has already been reviewed, so its photos can no longer be changed.')
+          : fromDatabase(e)
+    if (op === 'remove') {
+      const res = await backend.userRpc(jwt, 'admin_remove_student_photo_upload', { p_upload_id: id })
+      if (res.error) throw refused(res.error)
+      await removeAll([res.data as string])
+      return { ok: true }
+    }
+    const decision = text(form, 'decision', 20)
+    if (op !== 'review' || (decision !== 'approved' && decision !== 'rejected')) throw refuse(400, 'invalid_input', 'Unsupported request.')
+    const res = await backend.userRpc(jwt, 'admin_review_student_photo_batch', { p_batch_id: id, p_decision: decision })
+    if (res.error) throw refused(res.error)
+    const r = (res.data as { applied: number; skipped: number; removable_paths: string[] | null }[] | null)?.[0]
+    if (!r) throw refuse(500, 'unknown', 'The review could not be confirmed. Please refresh the page.')
+    await removeAll(r.removable_paths ?? [])
+    return { applied: Number(r.applied), skipped: Number(r.skipped) }
+  }
+
+  async function adminImage(req: Request, form: FormData) {
+    const jwt = await adminSession(req)
     const target = text(form, 'target', 20)
     const id = text(form, 'id', 64)
     if (!isUuid(id) || (target !== 'service' && target !== 'school')) throw refuse(400, 'invalid_input', 'Unsupported request.')
@@ -406,7 +497,9 @@ export function createHandler(deps: HandlerDeps): (req: Request) => Promise<Resp
       else if (action === 'feedback') result = await feedback(form, key)
       else if (action === 'school-file') result = await schoolFile(form, key)
       else if (action === 'school-image') result = await schoolImage(form, key)
+      else if (action === 'student-photo') result = await studentPhoto(form, key)
       else if (action === 'admin-image') result = await adminImage(req, form)
+      else if (action === 'admin-photo-batch') result = await adminPhotoBatch(req, form)
       else throw refuse(400, 'invalid_input', 'Unsupported request.')
       return json(origin, 200, result)
     } catch (e) {

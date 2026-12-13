@@ -26,6 +26,31 @@ export const db = {
   fileReviews: [] as (FileReviewEvent & { fileId: ID })[],
   /** School images added in this page session (demo previews are browser object URLs); starts empty. */
   schoolImages: [] as (SchoolImage & { sha256: string })[],
+  /** Student-photo batches from schools' ZIPs in this page session; starts empty. */
+  photoBatches: [] as StudentPhotoBatchRecord[],
+  photoUploads: [] as StudentPhotoUploadRecord[],
+}
+
+export interface StudentPhotoBatchRecord {
+  id: ID
+  schoolId: ID
+  contactPerson: string
+  contactDetails: string
+  note?: string
+  status: 'pending' | 'approved' | 'rejected'
+  createdAt: string
+  reviewedAt?: string
+}
+export interface StudentPhotoUploadRecord {
+  id: ID
+  batchId: ID
+  studentId: ID
+  originalName: string
+  sizeBytes: number
+  blob: Blob
+  url?: string
+  createdAt: string
+  appliedAt?: string
 }
 
 export const pad5 = (n: number) => String(n).padStart(5, '0')

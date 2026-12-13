@@ -449,7 +449,7 @@ export interface SchoolImageExportRow {
 }
 
 /** The public forms protected by the anti-abuse check. */
-export type SubmissionScope = 'student' | 'feedback' | 'school-file' | 'school-image'
+export type SubmissionScope = 'student' | 'feedback' | 'school-file' | 'school-image' | 'student-photos'
 
 /** Issued by the server after a successful Turnstile check: valid for one form, a few uses, about ten minutes. */
 export interface SubmissionTicket {
@@ -474,4 +474,83 @@ export interface DashboardRepository {
   getRecentOrders(): Promise<Order[]>
   /** The four most recently added schools, with their non-archived student counts. */
   getRecentSchools(): Promise<RecentSchool[]>
+}
+
+// ------------------------------------------------------------------------------------------------ student photo batches
+/** One photo from a school's ZIP, sent on its own. The admission number comes from the photo's file name. */
+export interface StudentPhotoSubmission {
+  /** One id per ZIP, chosen by the browser: every photo of the ZIP (and every retry) joins the same batch. */
+  batchId: ID
+  schoolId: ID
+  contactPerson: string
+  contactDetails: string
+  note?: string
+  admissionNo: string
+  ticket?: string
+}
+
+/**
+ * submitted: stored in the batch, waiting for review · already_in_batch: this student's photo is already in the batch
+ * (a retry, or the same admission number twice) · not_matched: no student of the school has this admission number ·
+ * ambiguous: more than one record has it (nothing is stored in either case).
+ */
+export type StudentPhotoSubmitResult = 'submitted' | 'already_in_batch' | 'not_matched' | 'ambiguous'
+
+export type StudentPhotoBatchStatus = 'pending' | 'approved' | 'rejected'
+
+export interface StudentPhotoBatch {
+  id: ID
+  schoolId: ID
+  contactPerson: string
+  contactDetails: string
+  note?: string
+  status: StudentPhotoBatchStatus
+  createdAt: string
+  reviewedAt?: string
+  photoCount: number
+}
+
+export interface StudentPhotoBatchItem {
+  id: ID
+  studentId: ID
+  studentName: string
+  referenceNo: string
+  admissionNo: string
+  className: string
+  section: string
+  /** The file name in the ZIP. */
+  originalName: string
+  sizeBytes: number
+  /** Short-lived preview links (administrator only); absent when a link could not be made. */
+  newPhotoUrl?: string
+  currentPhotoUrl?: string
+  appliedAt?: string
+}
+
+export interface StudentPhotoReviewResult {
+  /** Students whose photo was replaced (approve) — 0 for a rejection. */
+  applied: number
+  /** Photos not applied because the student was archived meanwhile. */
+  skipped: number
+}
+
+export interface StudentPhotoBatchRepository {
+  /**
+   * PUBLIC: one compressed photo for the batch. The server matches it to the school's student with this admission number,
+   * validates and stores it as PENDING review; the student record is unchanged until the administrator approves.
+   * Rejects 'invalid_input' | 'school_unavailable' | 'verification_failed' | 'rate_limited' | a transport error.
+   */
+  submit(input: StudentPhotoSubmission, file: File): Promise<StudentPhotoSubmitResult>
+  /** The school's batches, newest first, with their photo counts (administrator only). */
+  listBatches(schoolId: ID): Promise<StudentPhotoBatch[]>
+  /** Pending batches per school, for the reminder on the Schools page (administrator only). */
+  pendingBatchCounts(): Promise<{ schoolId: ID; schoolName: string; count: number }[]>
+  /** The photos of a batch with the matched students and preview links (administrator only). Rejects 'not_found'. */
+  listItems(batchId: ID): Promise<StudentPhotoBatchItem[]>
+  /** Removes one photo from a PENDING batch. Rejects 'not_found' | 'invalid_status'. */
+  removeItem(itemId: ID): Promise<void>
+  /** Approve (every photo replaces its student's photo) or reject (nothing changes). Rejects 'not_found' | 'no_change'. */
+  review(batchId: ID, decision: 'approved' | 'rejected'): Promise<StudentPhotoReviewResult>
+  /** A batch photo's bytes with the administrator's session (for "Download as ZIP"), or null when it no longer exists. */
+  downloadItem(itemId: ID, signal?: AbortSignal): Promise<Blob | null>
 }

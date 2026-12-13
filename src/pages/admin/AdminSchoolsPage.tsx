@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect } from '@/components/ui/native-select'
 import { PendingImagesBanner } from '@/features/schools/components/PendingImagesBanner'
+import { PendingPhotoBatchesBanner } from '@/features/schools/components/PendingPhotoBatchesBanner'
 import { SchoolFormDialog } from '@/features/schools/components/SchoolFormDialog'
 import { SchoolRowActions } from '@/features/schools/components/SchoolRowActions'
 import { SchoolStatusDialog } from '@/features/schools/components/SchoolStatusDialog'
@@ -86,6 +87,7 @@ export function AdminSchoolsPage() {
         }
       />
 
+      <PendingPhotoBatchesBanner />
       <PendingImagesBanner />
 
       <AdminCard>

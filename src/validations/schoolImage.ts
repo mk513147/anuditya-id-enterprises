@@ -60,8 +60,8 @@ export async function inspectImage(file: File): Promise<ImageCheck> {
     }
     try {
       if (bitmap.width === 0 || bitmap.height === 0) return { ok: false, message: 'This image is empty or damaged.' }
-      // Very large photos are shrunk to at most 2560 px on the long side (the server refuses oversized images).
-      const smaller = await shrinkForUpload(bitmap, type.mime, SCHOOL_IMAGE_MAX_BYTES)
+      // Photos are compressed: at most 1600 px on the long side, heavy JPEGs re-saved (src/lib/imageResize.ts).
+      const smaller = await shrinkForUpload(bitmap, type.mime, SCHOOL_IMAGE_MAX_BYTES, data.size)
       if (smaller) {
         const out = new Uint8Array(await smaller.arrayBuffer())
         const outType = sniffImage(out.subarray(0, 16))

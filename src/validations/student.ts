@@ -4,7 +4,10 @@ import { stripImageMetadata } from '@/lib/imageMetadata'
 import { shrinkForUpload } from '@/lib/imageResize'
 import { CMYK_MESSAGE, isCmykJpeg, sniffImage } from './imageSignature'
 
-export const PHOTO_MAX_BYTES = 2 * 1024 * 1024 // prototype limit; adjust for production
+/** Largest photo that is UPLOADED (after compression in the browser); the server and the bucket enforce the same 2 MB. */
+export const PHOTO_MAX_BYTES = 2 * 1024 * 1024
+/** Largest photo a visitor may CHOOSE: bigger phone photos are accepted and compressed below PHOTO_MAX_BYTES. */
+export const PHOTO_MAX_INPUT_BYTES = 10 * 1024 * 1024
 export const PHOTO_ACCEPT = 'image/jpeg,image/png,.jpg,.jpeg,.png'
 const PHOTO_TYPES = ['image/jpeg', 'image/png']
 const PHOTO_EXT = /\.(jpe?g|png)$/i
@@ -25,10 +28,10 @@ export const todayISO = () => {
 }
 
 /** Returns an error message, or null when the file is acceptable. Shared by the schema and the upload UI. */
-export function validatePhotoFile(file: File): string | null {
+export function validatePhotoFile(file: File, maxInputBytes = PHOTO_MAX_INPUT_BYTES): string | null {
   const typeOk = PHOTO_TYPES.includes(file.type) && PHOTO_EXT.test(file.name)
   if (!typeOk) return 'Please upload a JPG, JPEG or PNG image.'
-  if (file.size > PHOTO_MAX_BYTES) return `Photo must be smaller than ${PHOTO_MAX_BYTES / (1024 * 1024)} MB.`
+  if (file.size > maxInputBytes) return `Photo must be smaller than ${maxInputBytes / (1024 * 1024)} MB.`
   if (file.size === 0) return 'This file looks empty. Please choose another photo.'
   return null
 }
@@ -38,8 +41,11 @@ export function validatePhotoFile(file: File): string | null {
  * (a renamed file is refused), and the browser must be able to open it (a damaged file is refused). The stored type
  * and extension are taken from the bytes, never from the name.
  */
-export async function inspectPhoto(file: File): Promise<{ ok: true; mime: 'image/jpeg' | 'image/png'; ext: 'jpg' | 'png'; data: Blob } | { ok: false; message: string }> {
-  const quick = validatePhotoFile(file)
+export async function inspectPhoto(
+  file: File,
+  { maxInputBytes = PHOTO_MAX_INPUT_BYTES }: { maxInputBytes?: number } = {},
+): Promise<{ ok: true; mime: 'image/jpeg' | 'image/png'; ext: 'jpg' | 'png'; data: Blob } | { ok: false; message: string }> {
+  const quick = validatePhotoFile(file, maxInputBytes)
   if (quick) return { ok: false, message: quick }
   let bytes: Uint8Array
   try {
@@ -64,8 +70,8 @@ export async function inspectPhoto(file: File): Promise<{ ok: true; mime: 'image
     }
     try {
       if (bitmap.width === 0 || bitmap.height === 0) return { ok: false, message: 'This photo is empty or damaged. Please choose another photo.' }
-      // Very large photos are shrunk to at most 2560 px on the long side (the server refuses oversized images).
-      const smaller = await shrinkForUpload(bitmap, type.mime as 'image/jpeg' | 'image/png', PHOTO_MAX_BYTES)
+      // Photos are compressed: at most 1600 px on the long side, heavy JPEGs re-saved (src/lib/imageResize.ts).
+      const smaller = await shrinkForUpload(bitmap, type.mime as 'image/jpeg' | 'image/png', PHOTO_MAX_BYTES, data.size)
       if (smaller) {
         const out = new Uint8Array(await smaller.arrayBuffer())
         const outType = sniffImage(out.subarray(0, 16))
@@ -78,6 +84,8 @@ export async function inspectPhoto(file: File): Promise<{ ok: true; mime: 'image
       bitmap.close()
     }
   }
+  // Compression could not bring it within the upload limit (or this browser cannot compress): refused before sending.
+  if (data.size > PHOTO_MAX_BYTES) return { ok: false, message: `This photo is too large to send (over ${PHOTO_MAX_BYTES / (1024 * 1024)} MB even after reducing it). Please choose a smaller photo.` }
   return { ok: true, mime: finalType.mime as 'image/jpeg' | 'image/png', ext: finalType.ext as 'jpg' | 'png', data }
 }
 

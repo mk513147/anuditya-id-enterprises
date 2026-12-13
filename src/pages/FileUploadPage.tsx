@@ -4,6 +4,7 @@ import { PageHero } from '@/components/shared/PageHero'
 import { Reveal } from '@/components/shared/Reveal'
 import { FileUploadFlow } from '@/features/uploads/components/FileUploadFlow'
 import { SchoolImageSubmissionForm } from '@/features/uploads/components/SchoolImageSubmissionForm'
+import { StudentPhotoZipForm } from '@/features/uploads/components/StudentPhotoZipForm'
 import { UploadHelp } from '@/features/uploads/components/UploadHelp'
 import { usePageTitle } from '@/hooks/usePageTitle'
 import { waMessages } from '@/lib/whatsapp'
@@ -49,6 +50,15 @@ export function FileUploadPage() {
           </Reveal>
           <UploadHelp />
         </div>
+
+        {/* All students' photos in one ZIP, matched by admission number; reviewed before they replace any photo. */}
+        <section id="student-photos" aria-label="Student photos" className="mx-auto mt-10 max-w-6xl scroll-mt-24 sm:mt-14">
+          <div className="lg:max-w-[calc(100%-22rem)]">
+            <Reveal className="min-w-0">
+              <StudentPhotoZipForm />
+            </Reveal>
+          </div>
+        </section>
 
         {/* A separate submission with its own fields and button: images are reviewed before they are used. */}
         <section id="school-images" aria-label="School images" className="mx-auto mt-10 max-w-6xl scroll-mt-24 sm:mt-14">

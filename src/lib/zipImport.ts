@@ -5,6 +5,9 @@ import { inspectImage } from '@/validations/schoolImage'
  * Safe reading of an image ZIP in the browser (nothing is extracted to disk, nothing in the archive is executed or shown
  * before it has passed the image checks).
  *
+ * The archive is never loaded into memory as a whole: only its directory, then one entry at a time, is read from the
+ * file (Blob.slice), so a ZIP of 500 photos (up to about 1.5 GB) can be read on an ordinary computer or phone.
+ *
  * The archive is read from its central directory, so every entry's flags, declared sizes and name are known BEFORE
  * anything is decompressed. Each entry is then inflated with the platform's DecompressionStream while the real bytes are
  * counted (declared sizes are never trusted), its CRC-32 is verified, and the result must pass the same image checks as a
@@ -39,6 +42,20 @@ export interface ZipSkipped {
 export interface ZipReadResult {
   images: ZipImage[]
   skipped: ZipSkipped[]
+}
+
+/** The check every image must pass (and the cleaned / compressed bytes to keep). Default: the school-image check. */
+export type ZipImageInspector = (file: File) => Promise<{ ok: true; data: Blob; mime: string; sha256: string } | { ok: false; message: string }>
+
+const inspectSchoolImage: ZipImageInspector = async (file) => {
+  const r = await inspectImage(file)
+  return r.ok ? { ok: true, data: r.data, mime: r.type.mime, sha256: r.sha256 } : r
+}
+
+const megabytes = (bytes: number) => (bytes >= 1024 * 1024 * 1024 ? `${(bytes / (1024 * 1024 * 1024)).toFixed(1).replace(/\.0$/, '')} GB` : `${Math.round(bytes / (1024 * 1024))} MB`)
+
+async function readSlice(archive: Blob, start: number, end: number): Promise<Uint8Array> {
+  return new Uint8Array(await archive.slice(start, end).arrayBuffer())
 }
 
 export class ZipImportError extends Error {
@@ -97,28 +114,33 @@ function decodeName(raw: Uint8Array, flags: number, extra: Uint8Array): string {
   }
 }
 
-function readDirectory(b: Uint8Array, limits: ZipLimits): Entry[] {
-  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength)
+async function readDirectory(archive: Blob, limits: ZipLimits): Promise<Entry[]> {
+  // The end-of-directory record is in the last 22 bytes plus an optional comment of at most 65535 bytes.
+  const tailStart = Math.max(0, archive.size - 22 - 65535)
+  const tail = await readSlice(archive, tailStart, archive.size)
+  const tv = new DataView(tail.buffer, tail.byteOffset, tail.byteLength)
   let eocd = -1
-  for (let i = b.length - 22; i >= Math.max(0, b.length - 22 - 65535); i--) {
-    if (dv.getUint32(i, true) === 0x06054b50) {
+  for (let i = tail.length - 22; i >= 0; i--) {
+    if (tv.getUint32(i, true) === 0x06054b50) {
       eocd = i
       break
     }
   }
   if (eocd < 0) throw new ZipImportError('This file is not a valid ZIP archive (or it is damaged).')
-  const disk = dv.getUint16(eocd + 4, true)
-  const cdDisk = dv.getUint16(eocd + 6, true)
-  const count = dv.getUint16(eocd + 10, true)
-  const cdSize = dv.getUint32(eocd + 12, true)
-  const cdOffset = dv.getUint32(eocd + 16, true)
+  const disk = tv.getUint16(eocd + 4, true)
+  const cdDisk = tv.getUint16(eocd + 6, true)
+  const count = tv.getUint16(eocd + 10, true)
+  const cdSize = tv.getUint32(eocd + 12, true)
+  const cdOffset = tv.getUint32(eocd + 16, true)
   if (disk !== 0 || cdDisk !== 0) throw new ZipImportError('Multi-part ZIP archives are not supported.')
   if (count === 0xffff || cdOffset === 0xffffffff || cdSize === 0xffffffff) throw new ZipImportError('ZIP64 archives are not supported. Please create a standard ZIP.')
   if (count === 0) throw new ZipImportError('This ZIP archive is empty.')
   if (count > limits.maxEntries) throw new ZipImportError(`This ZIP archive has too many entries (${count}).`)
-  if (cdOffset + cdSize > eocd) throw new ZipImportError('This ZIP archive is damaged (its directory is out of range).')
+  if (cdOffset + cdSize > tailStart + eocd) throw new ZipImportError('This ZIP archive is damaged (its directory is out of range).')
+  const b = await readSlice(archive, cdOffset, cdOffset + cdSize)
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength)
   const entries: Entry[] = []
-  let p = cdOffset
+  let p = 0
   for (let n = 0; n < count; n++) {
     if (p + 46 > b.length || dv.getUint32(p, true) !== 0x02014b50) throw new ZipImportError('This ZIP archive is damaged (bad directory entry).')
     const nameLen = dv.getUint16(p + 28, true)
@@ -189,14 +211,30 @@ async function inflate(data: Uint8Array, maxBytes: number, signal?: AbortSignal)
 // ---------------------------------------------------------------------------------------------------- read
 export async function readImageZip(
   archive: File,
-  { signal, onProgress = () => {}, limits = ZIP_LIMITS }: { signal?: AbortSignal; onProgress?: (p: { done: number; total: number }) => void; limits?: ZipLimits } = {},
+  {
+    signal,
+    onProgress = () => {},
+    limits = ZIP_LIMITS,
+    inspect = inspectSchoolImage,
+    imageExt = IMAGE_EXT,
+    imageKinds = 'JPEG, PNG or WebP',
+  }: {
+    signal?: AbortSignal
+    onProgress?: (p: { done: number; total: number }) => void
+    limits?: ZipLimits
+    inspect?: ZipImageInspector
+    /** File names that count as images (others are skipped and listed). */
+    imageExt?: RegExp
+    /** For the "not an image" reason, e.g. 'JPG or PNG'. */
+    imageKinds?: string
+  } = {},
 ): Promise<ZipReadResult> {
   if (!/\.zip$/i.test(archive.name)) throw new ZipImportError('Please choose a .zip file.')
   if (archive.size === 0) throw new ZipImportError('This ZIP archive is empty.')
-  if (archive.size > limits.maxArchiveBytes) throw new ZipImportError(`The archive is larger than ${limits.maxArchiveBytes / (1024 * 1024)} MB.`)
-  const b = new Uint8Array(await archive.arrayBuffer())
-  if (!(b[0] === 0x50 && b[1] === 0x4b && (b[2] === 0x03 || b[2] === 0x05))) throw new ZipImportError('This file is not a valid ZIP archive.')
-  const entries = readDirectory(b, limits)
+  if (archive.size > limits.maxArchiveBytes) throw new ZipImportError(`The archive is larger than ${megabytes(limits.maxArchiveBytes)}.`)
+  const head = await readSlice(archive, 0, 4)
+  if (!(head[0] === 0x50 && head[1] === 0x4b && (head[2] === 0x03 || head[2] === 0x05))) throw new ZipImportError('This file is not a valid ZIP archive.')
+  const entries = await readDirectory(archive, limits)
   if (entries.some((e) => e.flags & 0x1)) throw new ZipImportError('This ZIP archive is encrypted (password protected). Please use an archive without a password.')
 
   const skipped: ZipSkipped[] = []
@@ -212,8 +250,8 @@ export async function readImageZip(
       skipped.push({ name: entry.rawName, reason: `Not imported: ${path.reject}` })
       continue
     }
-    if (!IMAGE_EXT.test(path.name)) {
-      skipped.push({ name: path.name, reason: 'Not an image (only JPEG, PNG or WebP)' })
+    if (!imageExt.test(path.name)) {
+      skipped.push({ name: path.name, reason: `Not an image (only ${imageKinds})` })
       continue
     }
     // The same file name in different folders (e.g. class-a/photo.jpg and class-b/photo.jpg) is allowed: each image
@@ -228,7 +266,7 @@ export async function readImageZip(
       continue
     }
     if (entry.size > limits.maxImageBytes) {
-      skipped.push({ name: path.name, reason: `Larger than ${limits.maxImageBytes / (1024 * 1024)} MB` })
+      skipped.push({ name: path.name, reason: `Larger than ${megabytes(limits.maxImageBytes)}` })
       continue
     }
     candidates.push({ entry, name: path.name })
@@ -240,7 +278,6 @@ export async function readImageZip(
     if (entry.size / Math.max(1, entry.compressedSize) > limits.maxRatio) throw new ZipImportError('This archive is compressed suspiciously well (a possible "ZIP bomb") and was refused.')
   }
 
-  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength)
   const images: ZipImage[] = []
   const hashes = new Map<string, string>()
   let done = 0
@@ -249,14 +286,17 @@ export async function readImageZip(
     if (signal?.aborted) throw new DOMException('Import cancelled', 'AbortError')
     try {
       const lo = entry.localOffset
-      if (lo + 30 > b.length || dv.getUint32(lo, true) !== 0x04034b50) throw new Error('bad local header')
-      const start = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true)
-      if (start + entry.compressedSize > b.length) throw new Error('entry out of range')
-      const raw = b.subarray(start, start + entry.compressedSize)
+      if (lo + 30 > archive.size) throw new Error('bad local header')
+      const header = await readSlice(archive, lo, lo + 30)
+      const hv = new DataView(header.buffer, header.byteOffset, header.byteLength)
+      if (hv.getUint32(0, true) !== 0x04034b50) throw new Error('bad local header')
+      const start = lo + 30 + hv.getUint16(26, true) + hv.getUint16(28, true)
+      if (start + entry.compressedSize > archive.size) throw new Error('entry out of range')
+      const raw = await readSlice(archive, start, start + entry.compressedSize)
       // Never more than the smaller of the declared size and the per-image limit (a lying header cannot expand further).
       const bytes = entry.method === 0 ? raw.slice() : await inflate(raw, Math.min(entry.size, limits.maxImageBytes), signal)
       if (bytes.length !== entry.size || crc32(bytes) !== entry.crc) throw new Error('checksum mismatch')
-      const check = await inspectImage(new File([bytes as BlobPart], name))
+      const check = await inspect(new File([bytes as BlobPart], name))
       if (!check.ok) {
         skipped.push({ name, reason: check.message })
       } else if (hashes.has(check.sha256)) {
@@ -264,7 +304,7 @@ export async function readImageZip(
       } else {
         hashes.set(check.sha256, name)
         // A distinct timestamp per image keeps two images with the same name apart in the upload list.
-        images.push({ name, file: new File([check.data], name, { type: check.type.mime, lastModified: Date.now() + images.length }), sha256: check.sha256 })
+        images.push({ name, file: new File([check.data], name, { type: check.mime, lastModified: Date.now() + images.length }), sha256: check.sha256 })
       }
     } catch (e) {
       if (e instanceof ZipImportError || (e instanceof DOMException && e.name === 'AbortError')) throw e

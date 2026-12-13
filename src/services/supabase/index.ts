@@ -7,6 +7,7 @@ import { createSupabaseOrderRepository } from './orders'
 import { createSupabaseSchoolRepository } from './schools'
 import { createSupabaseServiceRepository } from './services'
 import type { Client } from './shared'
+import { createSupabaseStudentPhotoBatchRepository } from './studentPhotoBatches'
 import { createSupabaseStudentRepository } from './students'
 
 /**
@@ -24,5 +25,6 @@ export function createSupabaseRepositories(client: Client | null) {
     schoolRepository: createSupabaseSchoolRepository(client),
     dashboardRepository: createSupabaseDashboardRepository(client),
     verificationRepository: createSupabaseVerificationRepository(client),
+    studentPhotoBatchRepository: createSupabaseStudentPhotoBatchRepository(client),
   }
 }

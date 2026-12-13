@@ -71,7 +71,9 @@ describe('studentSchema', () => {
   })
   it('validates the photo type and size', () => {
     expect(validatePhotoFile(file('a.gif', 'image/gif'))).toBe('Please upload a JPG, JPEG or PNG image.')
-    expect(validatePhotoFile(file('a.png', 'image/png', 3 * 1024 * 1024))).toContain('smaller than 2 MB')
+    expect(validatePhotoFile(file('a.png', 'image/png', 3 * 1024 * 1024))).toBeNull() // compressed before upload
+    expect(validatePhotoFile(file('a.png', 'image/png', 11 * 1024 * 1024))).toContain('smaller than 10 MB')
+    expect(validatePhotoFile(file('a.png', 'image/png', 4 * 1024 * 1024), 3 * 1024 * 1024)).toContain('smaller than 3 MB')
     expect(validatePhotoFile(file('a.jpeg', 'image/jpeg'))).toBeNull()
   })
 })

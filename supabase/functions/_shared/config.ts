@@ -50,6 +50,10 @@ export const DEFAULT_LIMITS = {
   SCHOOL_IMAGE_IP: { limit: 60, windowSeconds: 3600 },
   SCHOOL_IMAGE_SCHOOL: { limit: 300, windowSeconds: 86400 },
   SCHOOL_IMAGE_GLOBAL: { limit: 2000, windowSeconds: 86400 },
+  // A school sending a ZIP of up to 500 student photos (one request each), with room for retries and a second ZIP.
+  STUDENT_PHOTO_IP: { limit: 1200, windowSeconds: 3600 },
+  STUDENT_PHOTO_SCHOOL: { limit: 3000, windowSeconds: 86400 },
+  STUDENT_PHOTO_GLOBAL: { limit: 20000, windowSeconds: 86400 },
   ADMIN_IMAGE_USER: { limit: 600, windowSeconds: 3600 },
 } satisfies Record<string, Limit>
 export type LimitName = keyof typeof DEFAULT_LIMITS

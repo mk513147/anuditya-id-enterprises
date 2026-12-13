@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { SchoolFormDialog } from '@/features/schools/components/SchoolFormDialog'
 import { SchoolImagesPanel } from '@/features/schools/components/SchoolImagesPanel'
 import { SchoolStatusDialog } from '@/features/schools/components/SchoolStatusDialog'
+import { StudentPhotoBatchesPanel } from '@/features/schools/components/StudentPhotoBatchesPanel'
 import { useSchoolDetail } from '@/features/schools/hooks'
 import { copySchoolLink } from '@/features/schools/schoolActions'
 import { usePageTitle } from '@/hooks/usePageTitle'
@@ -156,6 +157,10 @@ export function AdminSchoolDetailPage() {
             ))}
           </ul>
         </AdminCard>
+      </div>
+
+      <div className="mt-6">
+        <StudentPhotoBatchesPanel schoolId={school.id} schoolName={school.name} />
       </div>
 
       <div className="mt-6">

@@ -10,7 +10,7 @@ import { repositoryError, requireClient, type Client } from './shared'
  */
 export const GATEWAY = 'submissions'
 
-const KNOWN: RepositoryErrorCode[] = ['invalid_input', 'school_unavailable', 'duplicate_image', 'permission_denied', 'not_found', 'rate_limited', 'verification_failed', 'not_configured', 'unknown']
+const KNOWN: RepositoryErrorCode[] = ['invalid_input', 'school_unavailable', 'duplicate_image', 'permission_denied', 'not_found', 'rate_limited', 'verification_failed', 'not_configured', 'no_change', 'invalid_status', 'unknown']
 
 interface GatewayErrorBody {
   error?: string

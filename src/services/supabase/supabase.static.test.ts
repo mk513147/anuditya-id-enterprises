@@ -74,7 +74,8 @@ describe('the submission gateway (Edge Function) calls real database functions w
   it('finds the submission and image-registration calls', () => {
     expect(new Set(calls.map((c) => c.name))).toEqual(new Set([
       'submit_student', 'submit_feedback', 'submit_school_file', 'school_image_already_present', 'submit_school_image', 'admin_set_service_image', 'admin_register_school_image',
-      'gateway_record_student_photo_name',
+      'gateway_record_student_photo_name', 'gateway_match_student', 'gateway_submit_student_photo',
+      'admin_review_student_photo_batch', 'admin_remove_student_photo_upload',
     ]))
   })
 
@@ -104,7 +105,7 @@ describe('database access stays in the data layer and names its columns', () => 
   })
 
   it('reads only the application tables, and never profiles from the data layer', () => {
-    const allowed = new Set(['schools', 'students', 'orders', 'order_status_history', 'uploaded_files', 'uploaded_file_reviews', 'school_images', 'services', 'advertisements', 'feedback'])
+    const allowed = new Set(['schools', 'students', 'orders', 'order_status_history', 'uploaded_files', 'uploaded_file_reviews', 'school_images', 'services', 'advertisements', 'feedback', 'student_photo_batches', 'student_photo_uploads'])
     for (const f of appFiles.filter((x) => rel(x).startsWith('src/services/supabase/'))) {
       for (const m of code(f).matchAll(/\.from\(\s*'(\w[\w-]*)'\s*\)/g)) {
         // storage.from('<bucket>') uses the same method name

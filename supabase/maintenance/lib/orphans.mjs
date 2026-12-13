@@ -16,9 +16,11 @@ const IMG = '(?:jpg|png|webp)'
 /** Where each bucket's references live, and the only object paths the cleanup may consider. */
 export const BUCKETS = {
   'student-photos': {
-    folders: ['submissions'],
-    patterns: [new RegExp(`^submissions/${UUID}\\.(?:jpg|png)$`)],
-    references: [{ table: 'students', column: 'photo_path' }],
+    // batches/: photos from a school's ZIP (migration 20261024090001), referenced by the batch until reviewed and by
+    // the student once approved.
+    folders: ['submissions', 'batches'],
+    patterns: [new RegExp(`^submissions/${UUID}\\.(?:jpg|png)$`), new RegExp(`^batches/${UUID}/${UUID}\\.(?:jpg|png)$`)],
+    references: [{ table: 'students', column: 'photo_path' }, { table: 'student_photo_uploads', column: 'storage_path' }],
   },
   'school-uploads': {
     folders: ['incoming'],

@@ -1,13 +1,13 @@
 import { FileCheck2, ImageIcon, Smartphone } from 'lucide-react'
 import { useState } from 'react'
 import type { School, StudentSubmissionResult } from '@/types'
-import { PHOTO_MAX_BYTES } from '@/validations/student'
+import { PHOTO_MAX_INPUT_BYTES } from '@/validations/student'
 import { StudentForm } from './StudentForm'
 import { StudentFormHelp } from './StudentFormHelp'
 import { StudentFormSuccess } from './StudentFormSuccess'
 
 const READY = [
-  { icon: ImageIcon, text: `A clear student photo (JPG or PNG, up to ${PHOTO_MAX_BYTES / (1024 * 1024)} MB)` },
+  { icon: ImageIcon, text: `A clear student photo (JPG or PNG, up to ${PHOTO_MAX_INPUT_BYTES / (1024 * 1024)} MB)` },
   { icon: FileCheck2, text: 'Admission number, class, section and roll number' },
   { icon: Smartphone, text: 'A parent or guardian mobile number' },
 ]

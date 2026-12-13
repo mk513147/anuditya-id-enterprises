@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type DragEvent, type Ref } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { formatBytes } from '@/lib/format'
-import { PHOTO_ACCEPT, PHOTO_MAX_BYTES, validatePhotoFile } from '@/validations/student'
+import { PHOTO_ACCEPT, PHOTO_MAX_INPUT_BYTES, validatePhotoFile } from '@/validations/student'
 
 interface Props {
   id: string
@@ -113,7 +113,7 @@ export function StudentPhotoUpload({ id, value, onChange, onBlur, invalid, descr
           </span>
           <span className="font-display text-base font-bold text-navy-900">Upload Student Photo</span>
           <span className="text-sm text-muted-ink">Tap to choose a photo, or drag and drop it here</span>
-          <span className="text-xs text-muted-ink">JPG, JPEG or PNG · up to {PHOTO_MAX_BYTES / (1024 * 1024)} MB</span>
+          <span className="text-xs text-muted-ink">JPG, JPEG or PNG · up to {PHOTO_MAX_INPUT_BYTES / (1024 * 1024)} MB (large photos are reduced automatically)</span>
         </button>
       )}
     </div>
